@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "local_fs": {
+      "enabled": true,
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "./data"
+      ],
+      "description": "官方本地文件读取工具，用于测试 MCP 底层管道连通性"
+    }
+  }
+}

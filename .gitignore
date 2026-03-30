@@ -1,0 +1,132 @@
+# ========================================
+# Python (Backend)
+# ========================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+venv/
+ENV/
+env/
+.venv/
+
+*.pyc
+*.pyo
+*.pyd
+
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+.pyre/
+.pytype/
+
+# ========================================
+# Node.js (Frontend)
+# ========================================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+dist/
+build/
+
+*.tsbuildinfo
+
+# ========================================
+# 环境变量与密钥
+# ========================================
+.env
+.env.local
+.env.*.local
+*.env
+
+# ========================================
+# IDE 与编辑器
+# ========================================
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+*.sublime-workspace
+*.sublime-project
+
+# ========================================
+# 操作系统
+# ========================================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+
+# ========================================
+# 日志文件
+# ========================================
+*.log
+logs/
+
+# ========================================
+# 数据文件 (敏感/大文件)
+# ========================================
+*.pdf
+*.docx
+*.doc
+*.xlsx
+*.xls
+
+# ========================================
+# Docker
+# ========================================
+# 不忽略 Docker 配置文件，只忽略可能生成的文件
+
+# ========================================
+# 其他
+# ========================================
+.cache/
+.temp/
+.tmp/
+*.bak
+*.backup
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+# Coverage
+coverage/
+.nyc_output/
+
+# 忽略 docs 文件夹（及其下所有内容）
+docs/
+
+# 忽略根目录下的 test.py 文件
+test.py
