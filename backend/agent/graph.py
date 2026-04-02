@@ -8,6 +8,7 @@ from langgraph.checkpoint.redis.aio import AsyncRedisSaver
 from backend.agent.state import GlobalState
 from backend.agent.agents.supervisor import SupervisorNode
 from backend.agent.agents.researcher import DataResearchNode
+from backend.agent.agents.direct import DirectResponseNode
 from backend.agent.subgraphs.writer_validator.graph import writer_validator_subgraph
 from backend.core.settings import settings
 
@@ -18,6 +19,7 @@ class AgentWorkflow:
     def __init__(self):
         self.supervisor_node = SupervisorNode()
         self.researcher_node = DataResearchNode()
+        self.direct_response_node = DirectResponseNode()
 
     async def call_writer_subgraph(self, state: GlobalState) -> Dict[str, Any]:
         logger.info("[Gateway] 将任务移交【编辑部沙盒】处理...")
@@ -45,7 +47,7 @@ class AgentWorkflow:
         return {}
 
 # 条件路由：监督节点路由到检索节点或撰写节点或结束
-    def supervisor_router(self, state: GlobalState) -> Literal["data_researcher", "writer_subgraph", "exit"]:
+    def supervisor_router(self, state: GlobalState) -> Literal["data_researcher", "writer_subgraph", "direct_response","exit"]:
         next_node = state.get("next_node", "FINISH")
 
         # 映射决策到具体的 Node 名称
@@ -53,7 +55,10 @@ class AgentWorkflow:
             return "data_researcher"
         elif next_node == "WriterSubgraph":
             return "writer_subgraph"
+        elif next_node == "DirectResponseNode":
+            return "direct_response"
         else:
+            logger.warning(f"检测到未知的 next_node: {next_node}，强制结束工作流。")
             return "exit"
 
 # 条件路由：检索节点路由到监督节点或结束
@@ -88,6 +93,7 @@ class AgentWorkflow:
         workflow.add_node("supervisor", self.supervisor_node.execute)
         workflow.add_node("data_researcher", self.researcher_node.execute)
         workflow.add_node("writer_subgraph", self.call_writer_subgraph)
+        workflow.add_node("direct_response", self.direct_response_node.execute)
         workflow.add_node("human_approval", self.human_approval_node)
 
         # 设置入口
@@ -99,6 +105,7 @@ class AgentWorkflow:
             {
                 "data_researcher": "data_researcher",
                 "writer_subgraph": "writer_subgraph",
+                "direct_response": "direct_response",
                 "exit": END
             }
         )
@@ -111,8 +118,8 @@ class AgentWorkflow:
                 "exit": END
             }
         )
+        workflow.add_edge("direct_response", END)
 
-        workflow.add_edge("writer_subgraph", "human_approval")
         workflow.add_conditional_edges(
             "writer_subgraph",
             self.post_writer_router,

@@ -164,6 +164,16 @@ class ChatService:
                     elif node_name == "writer_subgraph":
                         yield f"data: {json.dumps({'agent_status': '主笔与审计员正在沙盒中进行深度推演...'})}\n\n"
 
+                    elif node_name == "direct_response":
+                        yield f"data: {json.dumps({'agent_status': '解答部正在为您生成极速回复...'})}\n\n"
+                if kind == "on_chat_model_stream":
+                    event_tags = event.get("tags", [])
+                    if "final_responder" in event_tags:
+                        chunk = event["data"]["chunk"]
+                        if chunk.content:
+                            has_streamed_natively = True
+                            yield f"data: {json.dumps({'content': chunk.content})}\n\n"
+
             state_snapshot = await self.workflow_app.aget_state(config)
             state_values = state_snapshot.values
 
@@ -191,7 +201,7 @@ class ChatService:
                         final_answer = final_messages[-1].content
                         yield f"data: {json.dumps({'content': final_answer})}\n\n"
 
-                # 5. 后台落盘与长记忆更新
+                # 后台落盘与长记忆更新
                 if final_answer:
                     await self.short_mem.add_message(session_id, "assistant", final_answer, user_id)
                     await self.cache_service.set(query, final_answer)

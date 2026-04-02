@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     research_temperature: Annotated[Optional[float], Field(default=0.01, description="温度")]
     research_max_retries: Annotated[Optional[int], Field(default=2, description="最大重试次数")]
 
+    fast_chat_model_name: Annotated[str, Field(default="qwen3.5-flash-2026-02-23", description="直接回答节点模型名称")]
+
     # 分析节点模型配置
     analysis_model_name: Annotated[str, Field(default="kimi-k2.5", description="分析节点模型名称")]
 
