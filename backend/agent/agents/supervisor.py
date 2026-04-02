@@ -16,7 +16,6 @@ AGENT_REGISTRY = {
         "description": "情报与数据收集部。负责向外拓展、获取系统中不存在的客观事实。",
         "capabilities": [
             "查询公司历史财报与内部金融数据库",
-            "读取、遍历本地电脑的文件系统 (如 D盘、C盘等目录文件)",
             "实时互联网搜索获取最新资讯"
         ]
     },
@@ -127,8 +126,7 @@ class SupervisorNode:
         if not collected_data:
             collected_data_status = "尚未建立 (暂无数据)"
         else:
-            preview = (collected_data[:500] + "...") if len(collected_data) > 500 else collected_data
-            collected_data_status = f"已建立。数据摘要：\n{preview}"
+            collected_data_status = f"已建立。数据摘要：\n{collected_data}"
 
         system_prompt = self.SUPERVISOR_PROMPT.format(
             agent_directory_text=agent_directory_text,
@@ -146,6 +144,17 @@ class SupervisorNode:
                 self.structured_llm.ainvoke(agent_messages),
                 timeout=12.0
             )
+            next_node_val = decision.next_node
+            task_val = decision.task_instruction or ""
+            if research_count >= 2 and next_node_val == "DataResearchAgent":
+                logger.error("拦截到 Supervisor 试图发起第3次违规检索！在状态层强制重写任务。")
+                next_node_val = "DirectResponseNode"
+                task_val = f"针对问题:{query}.系统已在底层执行了多次深度检索，但依然未能获取满足要求的有效数据。基于现在已有的知识库回答问题。并建议用户更换查询范围。"
+
+                return {
+                    "next_node": next_node_val,
+                    "current_task": task_val
+                }
             duration_ms = round((time.time() - start_time) * 1000, 2)
             logger.info(f"[Supervisor] 决策完成 | 耗时: {duration_ms}ms | 下一步: {decision.next_node}")
             logger.info(f"[Supervisor] 思考过程: {decision.reasoning}")

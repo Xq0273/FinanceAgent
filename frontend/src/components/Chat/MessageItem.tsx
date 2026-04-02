@@ -1,4 +1,5 @@
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { UserOutlined, RobotOutlined, SyncOutlined } from '@ant-design/icons';
 import type { ChatMessage } from '../../types/api';
 
@@ -57,7 +58,7 @@ export function MessageItem({ message }: MessageItemProps) {
             prose-pre:bg-black/40 prose-pre:border prose-pre:border-white/10
             prose-code:text-blue-300 prose-code:bg-white/10 prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded prose-code:before:content-none prose-code:after:content-none
           ">
-            <ReactMarkdown>{message.content}</ReactMarkdown>
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
           </div>
         )}
       </div>

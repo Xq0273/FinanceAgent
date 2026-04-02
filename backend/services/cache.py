@@ -73,7 +73,7 @@ class SemanticCacheService:
         if not query or not answer:
             return
 
-        if self.mode == "exact":
+        if self.mode == "hash":
             await self._set_exact(query, answer)
         elif self.mode == "semantic":
             await self._set_semantic(query, answer)

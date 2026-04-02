@@ -59,11 +59,14 @@ class ExtensionsConfig(BaseModel):
         如果在配置文件里写了 "$GITHUB_TOKEN"，会自动把它替换成系统环境变量中的真实值。
         """
         for key, value in config.items():
-            if isinstance(value, str) and value.startswith("$"):
-                env_value = os.getenv(value[1:])
-                config[key] = env_value if env_value else ""
+            if isinstance(value, str):
+                config[key] = os.path.expandvars(value)
             elif isinstance(value, dict):
                 cls._resolve_env_variables(value)
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, dict):
+                        cls._resolve_env_variables(item)
 
     def get_enabled_servers(self) -> dict[str, McpServerConfig]:
         """过滤掉被禁用的服务器，只返回 enabled=True 的节点"""

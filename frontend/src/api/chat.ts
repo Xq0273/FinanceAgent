@@ -55,8 +55,41 @@ export const chatApi = {
     return response.data;
   },
 
-  async approve(request: ApprovalRequest): Promise<ChatResponse> {
-    const response = await apiClient.post<ChatResponse>('/chat/approve', request);
-    return response.data;
+  async approve(
+    request: ApprovalRequest,
+    onChunk?: (chunk: StreamChunk) => void
+  ): Promise<void> {
+    const response = await fetch(`${BASE_URL}/chat/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    });
+
+    if (!response.body) {
+      throw new Error('No response body');
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      const text = decoder.decode(value);
+      const lines = text.split('\n').filter((line) => line.startsWith('data: '));
+
+      for (const line of lines) {
+        try {
+          const data = JSON.parse(line.slice(6)) as StreamChunk;
+          if (onChunk) {
+            onChunk(data);
+          }
+          if (data.done) break;
+        } catch {
+          continue;
+        }
+      }
+    }
   },
 };

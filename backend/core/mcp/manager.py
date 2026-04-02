@@ -5,7 +5,10 @@ from pathlib import Path
 from typing import Any, Tuple
 from .config import ExtensionsConfig
 from .auth import OAuthTokenManager, build_oauth_interceptor
+from dotenv import load_dotenv
+
 logger = logging.getLogger(__name__)
+load_dotenv()
 
 
 def build_servers_config(config: ExtensionsConfig) -> dict[str, dict[str, Any]]:

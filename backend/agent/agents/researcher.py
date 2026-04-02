@@ -85,6 +85,8 @@ class DataResearchNode:
 
             tool_results = await asyncio.gather(*tasks)
 
+            previous_data = state.get("collected_data", "")
+
             is_all_empty = False
             if tool_results:
                 is_all_empty = all(
@@ -105,8 +107,10 @@ class DataResearchNode:
 
                 duration_ms = round((time.time() - start_time) * 1000, 2)
                 logger.info(f"[Data Research Agent] 任务闭环(无数据直返) | 耗时: {duration_ms}ms")
+
+                combined_data = f"{previous_data}\n\n[第{current_research_count + 1}次尝试失败]:\n{diagnostic_msg}".strip()
                 return {
-                    "collected_data": diagnostic_msg,
+                    "collected_data": combined_data,
                     "research_count": current_research_count + 1,
                     "has_system_error": False
                 }
@@ -114,15 +118,21 @@ class DataResearchNode:
                 agent_messages.append(tool_messages)
 
             logger.info("工具执行完成，研究员正在对收集到的全域数据进行提炼摘要...")
-
+            synthesis_prompt = "所有数据已获取完毕。请仔细阅读上述工具返回的原始数据，提取其中与任务目标强相关的核心事实、财报数据和具体数值，写成一份高度浓缩、结构化的客观事实摘要。严禁漏掉关键数据，直接输出结果！"
+            agent_messages.append(HumanMessage(content=synthesis_prompt))
             final_response = await self.llm.ainvoke(agent_messages)
-
+            final_content = final_response.content.strip()
+            if not final_content:
+                logger.error("大模型提炼摘要失败(返回为空)！触发物理降级，强行合并工具原始数据。")
+                raw_tool_data = "\n\n".join([msg.content for msg in tool_results])
+                final_content = f"【系统提示：摘要模型响应异常，以下为原始检索数据】\n{raw_tool_data}"
+            combined_data = f"{previous_data}\n\n[第{current_research_count + 1}次检索结果摘要]:\n{final_content}".strip()
             duration_ms = round((time.time() - start_time) * 1000, 2)
 
             logger.info(f"[Data Research Agent] 任务闭环 | 耗时: {duration_ms}ms")
 
             return {
-                "collected_data": final_response.content,
+                "collected_data": combined_data,
                 "research_count": current_research_count + 1,
                 "has_system_error": False
             }

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Modal, Button, Descriptions, Divider, message, Space } from 'antd';
 import { CheckOutlined, CloseOutlined, FileTextOutlined, WarningOutlined } from '@ant-design/icons';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { useChatStore } from '../../stores/chatStore';
 import { chatApi } from '../../api/chat';
 
@@ -11,6 +12,8 @@ export function ApprovalModal() {
     draftContent,
     pendingApprovalSessionId,
     hideApproval,
+    handleStreamChunk,
+    setStreaming,
   } = useChatStore();
 
   const [isApproving, setIsApproving] = useState(false);
@@ -20,11 +23,17 @@ export function ApprovalModal() {
     if (!pendingApprovalSessionId) return;
 
     setIsApproving(true);
+    setStreaming(true);
     try {
-      await chatApi.approve({
-        session_id: pendingApprovalSessionId,
-        is_approved: true,
-      });
+      await chatApi.approve(
+        {
+          session_id: pendingApprovalSessionId,
+          is_approved: true,
+        },
+        (chunk) => {
+          handleStreamChunk(chunk);
+        }
+      );
       message.success('研报已发布');
       hideApproval();
     } catch (error) {
@@ -32,6 +41,7 @@ export function ApprovalModal() {
       message.error('审批失败，请重试');
     } finally {
       setIsApproving(false);
+      setStreaming(false);
     }
   };
 
@@ -39,15 +49,22 @@ export function ApprovalModal() {
     if (!pendingApprovalSessionId) return;
 
     setIsRejecting(true);
+    setStreaming(true);
     try {
-      await chatApi.approve({
-        session_id: pendingApprovalSessionId,
-        is_approved: false,
-      });
+      await chatApi.approve(
+        {
+          session_id: pendingApprovalSessionId,
+          is_approved: false,
+        },
+        (chunk) => {
+          handleStreamChunk(chunk);
+        }
+      );
       message.info('研报已退回');
       hideApproval();
     } finally {
       setIsRejecting(false);
+      setStreaming(false);
     }
   };
 
@@ -124,7 +141,7 @@ export function ApprovalModal() {
         </Divider>
 
         <div className="bg-slate-800/50 p-5 rounded-xl border border-slate-700 prose prose-invert prose-sm max-w-none">
-          <ReactMarkdown>{draftContent || '*暂无内容*'}</ReactMarkdown>
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{draftContent || '*暂无内容*'}</ReactMarkdown>
         </div>
       </div>
     </Modal>

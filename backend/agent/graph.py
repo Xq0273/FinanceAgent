@@ -49,6 +49,7 @@ class AgentWorkflow:
 # 条件路由：监督节点路由到检索节点或撰写节点或结束
     def supervisor_router(self, state: GlobalState) -> Literal["data_researcher", "writer_subgraph", "direct_response","exit"]:
         next_node = state.get("next_node", "FINISH")
+        research_count = state.get("research_count", 0)
 
         # 映射决策到具体的 Node 名称
         if next_node == "DataResearchAgent":

@@ -149,11 +149,20 @@ class ChatService:
             "user_id": user_id,
             "messages": [HumanMessage(content=query)],
             "short_term_summary": memory_data.get("short_term_summary", ""),
-            "long_term_preferences": memory_data.get("long_term_preferences", "")
+            "long_term_preferences": memory_data.get("long_term_preferences", ""),
+
+            "current_task": "",
+            "research_count": 0,
+            "next_node": "DirectResponseNode",
+            "has_system_error": False,
+            "needs_human_approval": True,
+            "collected_data": "",
+            "final_report": ""
         }
 
         try:
             await self.short_mem.add_message(session_id, "user", query, user_id)
+            has_streamed_natively = False
             async for event in self.workflow_app.astream_events(initial_state, config=config, version="v2"):
                 kind = event["event"]
 
@@ -199,15 +208,18 @@ class ChatService:
                     final_messages = state_values.get("messages", [])
                     if final_messages:
                         final_answer = final_messages[-1].content
-                        yield f"data: {json.dumps({'content': final_answer})}\n\n"
+                        if not has_streamed_natively:
+                            yield f"data: {json.dumps({'content': final_answer})}\n\n"
 
                 # 后台落盘与长记忆更新
                 if final_answer:
+                    logger.info("语义缓存中...")
                     await self.short_mem.add_message(session_id, "assistant", final_answer, user_id)
                     await self.cache_service.set(query, final_answer)
 
                 # 更新长记忆
                 if user_id:
+                    logger.info("更新长期记忆...")
                     task = asyncio.create_task(self.long_mem.extract_and_update_preferences(user_id, query))
                     self._background_tasks.add(task)
                     task.add_done_callback(self._background_tasks.discard)
@@ -244,6 +256,7 @@ class ChatService:
 
             logger.info(f"用户已审批通过！")
 
+            original_query = state_snapshot.values.get("query", "")
             draft = state_snapshot.values.get("final_report", "研报最终交付成功。")
 
             await self.workflow_app.aupdate_state(config, {"feedback": "approved"}, as_node="human_approval")
@@ -258,6 +271,18 @@ class ChatService:
                 await asyncio.sleep(0.01)
 
             await self.short_mem.add_message(session_id, "assistant", draft, user_id)
+
+            if original_query:
+                logger.info("审批研报完成，正在写入语义缓存...")
+                cache_task = asyncio.create_task(self.cache_service.set(original_query, draft))
+                self._background_tasks.add(cache_task)
+                cache_task.add_done_callback(self._background_tasks.discard)
+
+                if user_id:
+                    logger.info("审批研报完成，正在更新长期记忆...")
+                    task = asyncio.create_task(self.long_mem.extract_and_update_preferences(user_id, original_query))
+                    self._background_tasks.add(task)
+                    task.add_done_callback(self._background_tasks.discard)
 
             yield f"data: {json.dumps({'done': True})}\n\n"
         except Exception as e:
