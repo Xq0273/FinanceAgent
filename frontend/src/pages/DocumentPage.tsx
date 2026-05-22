@@ -1,20 +1,14 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { UploadPanel } from '../components/Document/UploadPanel';
-import { DocumentList } from '../components/Document/DocumentList';
+import { TaskStatusPanel } from '../components/Document/TaskStatusPanel';
 import { Input } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
-import { useDocumentStore } from '../stores/documentStore';
 
 export function DocumentPage() {
   const [indexName, setIndexName] = useState('');
-  const { fetchDocuments } = useDocumentStore();
-
-  useEffect(() => {
-    fetchDocuments();
-  }, [fetchDocuments]);
 
   return (
-    <div className="h-full overflow-y-auto p-6 bg-slate-900/50">
+    <div className="h-full overflow-y-auto p-6">
       <div className="max-w-4xl mx-auto space-y-6">
         <div className="flex justify-between items-center">
           <h1 className="text-2xl font-semibold text-white">文档管理</h1>
@@ -32,7 +26,7 @@ export function DocumentPage() {
 
         <UploadPanel indexName={indexName} />
 
-        <DocumentList />
+        <TaskStatusPanel />
       </div>
     </div>
   );

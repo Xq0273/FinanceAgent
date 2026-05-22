@@ -1,26 +1,37 @@
 import axios from 'axios';
 import type {
-  DocumentIngestRequest,
   DocumentIngestResponse,
   DocumentIngestResult,
   BatchIngestResponse,
 } from '../types/document';
-
-const BASE_URL = '/api/v1';
+import { API_BASE_URL } from './config';
 
 const apiClient = axios.create({
-  baseURL: BASE_URL,
+  baseURL: API_BASE_URL,
   timeout: 120000,
 });
 
-export const DocumentStatus = {
-  PENDING: 'PENDING',
-  PROCESSING: 'PROCESSING',
-  COMPLETED: 'COMPLETED',
-  FAILED: 'FAILED',
-} as const;
+const errorMessages: Record<number, string> = {
+  504: '请求超时，请重试',
+  502: 'AI 模型暂时不可用，已切换到备用模型',
+  500: '服务器内部错误，请重试',
+  429: '请求过于频繁，请稍后再试',
+  503: '服务暂时不可用，请稍后重试',
+};
 
-export type DocumentStatus = typeof DocumentStatus[keyof typeof DocumentStatus];
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response) {
+      const msg = errorMessages[error.response.status] || `请求失败 (${error.response.status})`;
+      return Promise.reject(new Error(msg));
+    }
+    if (error.code === 'ECONNABORTED') {
+      return Promise.reject(new Error('请求超时，请检查网络后重试'));
+    }
+    return Promise.reject(error);
+  }
+);
 
 export const documentApi = {
   async uploadAndIngest(
@@ -63,7 +74,7 @@ export const documentApi = {
     }
 
     const response = await apiClient.post<BatchIngestResponse>(
-      '/document/batch',
+      '/document/upload_batch',
       formData,
       {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -77,36 +88,5 @@ export const documentApi = {
       `/document/status/${taskId}`
     );
     return response.data;
-  },
-
-  async ingestSync(request: DocumentIngestRequest): Promise<DocumentIngestResult> {
-    const response = await apiClient.post<DocumentIngestResult>(
-      '/document/ingest/sync',
-      request
-    );
-    return response.data;
-  },
-
-  async listDocuments(): Promise<{ documents: Array<{
-    id: string;
-    filename: string;
-    file_type: string;
-    file_size: number;
-    upload_time: string;
-    status: string;
-  }> }> {
-    const response = await apiClient.get<{ documents: Array<{
-      id: string;
-      filename: string;
-      file_type: string;
-      file_size: number;
-      upload_time: string;
-      status: string;
-    }> }>('/document/list');
-    return response.data;
-  },
-
-  async deleteDocument(docId: string): Promise<void> {
-    await apiClient.delete(`/document/${docId}`);
   },
 };

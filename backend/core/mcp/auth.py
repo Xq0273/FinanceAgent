@@ -38,7 +38,7 @@ class OAuthTokenManager:
         async with lock:
             token = self._tokens.get(server_name)
             if token and not self._is_expiring(token, oauth):
-                return f"{token.token_type}{token.access_token}"
+                return f"{token.token_type} {token.access_token}"
 
             fresh = await self._fetch_token(oauth)
             self._tokens[server_name] = fresh

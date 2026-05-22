@@ -14,6 +14,8 @@ export interface ChatRequest {
 export interface ApprovalRequest {
   session_id: string;
   is_approved: boolean;
+  user_id?: string | null;
+  feedback?: string;
 }
 
 export interface ChatResponse {
@@ -25,6 +27,14 @@ export interface ChatResponse {
   sources?: Source[];
 }
 
+export interface ToolPreview {
+  tool_name: string;
+  status: 'running' | 'success' | 'error';
+  input?: string;
+  output?: string;
+  duration?: number;
+}
+
 export interface StreamChunk {
   content?: string;
   agent_status?: string;
@@ -33,6 +43,7 @@ export interface StreamChunk {
   done?: boolean;
   error?: string;
   cached?: boolean;
+  tool_preview?: ToolPreview;
 }
 
 export interface Source {

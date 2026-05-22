@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ChatMessage, StreamChunk } from '../types/api';
+import type { ChatMessage, StreamChunk, ToolPreview } from '../types/api';
 
 interface ChatState {
   messages: ChatMessage[];
@@ -9,6 +9,7 @@ interface ChatState {
   draftContent: string | null;
   showApprovalModal: boolean;
   pendingApprovalSessionId: string | null;
+  toolPreviews: ToolPreview[];
   sources: Array<Record<string, unknown>>;
   error: string | null;
 
@@ -19,6 +20,9 @@ interface ChatState {
   setDraftContent: (draft: string | null) => void;
   showApproval: (sessionId: string, draft: string) => void;
   hideApproval: () => void;
+  setToolPreviews: (previews: ToolPreview[]) => void;
+  addToolPreview: (preview: ToolPreview) => void;
+  clearToolPreviews: () => void;
   setSources: (sources: Array<Record<string, unknown>>) => void;
   setCurrentSessionId: (sessionId: string) => void;
   clearMessages: () => void;
@@ -58,6 +62,7 @@ const initialState = {
   draftContent: null as string | null,
   showApprovalModal: false,
   pendingApprovalSessionId: null as string | null,
+  toolPreviews: [] as ToolPreview[],
   sources: [] as Array<Record<string, unknown>>,
   error: null as string | null,
 };
@@ -107,10 +112,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
       draftContent: null,
     }),
 
+  setToolPreviews: (previews) => set({ toolPreviews: previews }),
+
+  addToolPreview: (preview) =>
+    set((state) => ({ toolPreviews: [...state.toolPreviews, preview] })),
+
+  clearToolPreviews: () => set({ toolPreviews: [] }),
+
   setSources: (sources) => set({ sources }),
 
   setCurrentSessionId: (sessionId) => {
-    const { currentSessionId, messages, saveCurrentSessionMessages } = get();
+    const { currentSessionId, saveCurrentSessionMessages } = get();
 
     if (currentSessionId !== sessionId) {
       saveCurrentSessionMessages();
@@ -118,6 +130,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       set({
         currentSessionId: sessionId,
         messages: loadedMessages,
+        toolPreviews: [],
         error: null,
         agentStatus: '',
       });
@@ -127,7 +140,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   clearMessages: () => {
     const { currentSessionId } = get();
     saveMessagesToStorage(currentSessionId, []);
-    set({ messages: [] });
+    set({ messages: [], toolPreviews: [] });
   },
 
   setError: (error) => set({ error }),
@@ -136,8 +149,28 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (chunk.status === 'requires_approval' && chunk.draft_content) {
       const { currentSessionId, showApproval } = get();
       showApproval(currentSessionId, chunk.draft_content);
-      set({ isStreaming: false, agentStatus: '' });
+      set((state) => {
+        const msgs = state.messages;
+        const lastMsg = msgs[msgs.length - 1];
+        let updatedMessages: ChatMessage[];
+        if (lastMsg && lastMsg.role === 'assistant') {
+          updatedMessages = msgs.map((m, i) =>
+            i === msgs.length - 1
+              ? { ...m, content: chunk.draft_content!, timestamp: new Date().toISOString() }
+              : m
+          );
+        } else {
+          updatedMessages = [...msgs, { role: 'assistant' as const, content: chunk.draft_content!, timestamp: new Date().toISOString() }];
+        }
+        saveMessagesToStorage(state.currentSessionId, updatedMessages);
+        return { isStreaming: false, agentStatus: '', messages: updatedMessages };
+      });
       return;
+    }
+
+    if (chunk.tool_preview) {
+      const { addToolPreview } = get();
+      addToolPreview(chunk.tool_preview);
     }
 
     if (chunk.agent_status) {
@@ -153,7 +186,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
                 ? { ...m, content: m.content + `\n\n**错误**: ${chunk.error}` }
                 : m
             )
-          : state.messages;
+          : [...state.messages, { role: 'system' as const, content: `错误: ${chunk.error}`, timestamp: new Date().toISOString() }];
         saveMessagesToStorage(state.currentSessionId, updatedMessages);
         return { error: chunk.error, isStreaming: false, agentStatus: '', messages: updatedMessages };
       });

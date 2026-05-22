@@ -11,12 +11,6 @@ class DocumentStatus(str, Enum):
     FAILED = "failed"
 
 
-class DocumentIngestRequest(BaseModel):
-    file_path: str = Field(..., description="文档绝对路径")
-    index_name: Optional[str] = Field(default=None, description="目标索引名称，默认使用配置")
-    overwrite: bool = Field(default=False, description="是否覆盖已存在的文档")
-
-
 class DocumentIngestResponse(BaseModel):
     task_id: str = Field(..., description="任务ID")
     file_name: str = Field(..., description="文件名")
@@ -48,11 +42,6 @@ class IngestProgress(BaseModel):
     total_stages: int = Field(default=4, description="总阶段数")
     progress_percent: float = Field(..., description="进度百分比")
     message: str = Field(default="", description="进度消息")
-
-
-class BatchIngestRequest(BaseModel):
-    file_paths: List[str] = Field(..., description="文档路径列表", min_length=1, max_length=10)
-    index_name: Optional[str] = Field(default=None, description="目标索引名称")
 
 
 class BatchIngestResponse(BaseModel):

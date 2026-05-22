@@ -23,6 +23,8 @@ class ApprovalRequest(BaseModel):
     session_id: str = Field(..., description="被挂起的会话ID（必须与提问时一致）")
     is_approved: bool = Field(default=True, description="是否同意放行生成最终研报 (True: 同意, False: 拒绝/取消)")
     user_id: Optional[str] = None
+    feedback: str = Field(default="", description="驳回时提供的修改意见")
+
 
 class ChatResponse(BaseModel):
     """同步聊天响应模型"""

@@ -1,11 +1,11 @@
 import asyncio
-import logging
+from backend.core.logger import get_logger
 from typing import Optional
 import redis.asyncio as redis
 
 from backend.core.settings import settings
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class RedisClient:

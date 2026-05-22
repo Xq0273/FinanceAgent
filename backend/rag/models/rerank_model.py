@@ -1,10 +1,10 @@
-import logging
+from backend.core.logger import get_logger
 import os
 from typing import Dict, Any, Optional
 from llama_index.core.postprocessor.types import BaseNodePostprocessor
 from backend.core.settings import settings
-
-logger = logging.getLogger(__name__)
+import threading
+logger = get_logger(__name__)
 
 
 class RerankerFactory:
@@ -12,6 +12,7 @@ class RerankerFactory:
 
     # 缓存格式: { "provider_modelName_topN_参数": reranker_instance }
     _reranker_models: Dict[str, BaseNodePostprocessor] = {}
+    _lock = threading.Lock()
 
     @classmethod
     def _create_model(cls, provider: str, target_model: str, top_n: int, **kwargs) -> BaseNodePostprocessor:
@@ -19,7 +20,7 @@ class RerankerFactory:
             if provider == "local":
                 from llama_index.postprocessor.flag_embedding_reranker import FlagEmbeddingReranker
 
-                use_fp16 = kwargs.get("use_fp16", True)
+                use_fp16 = kwargs.get("use_fp16", False)
 
                 return FlagEmbeddingReranker(
                     model=target_model,
@@ -72,14 +73,16 @@ class RerankerFactory:
             cache_key += f"_{kwargs_str}"
 
         if cache_key not in cls._reranker_models:
-            cls._reranker_models[cache_key] = cls._create_model(
-                provider=active_provider,
-                target_model=active_model,
-                top_n=active_top_n,
-                **kwargs
-            )
-            logger.info(
-                f"Reranker 模型已加载入缓存池 | Provider: {active_provider} | Model: {active_model} | TopN: {active_top_n}")
+            with cls._lock:
+                if cache_key not in cls._reranker_models:
+                    cls._reranker_models[cache_key] = cls._create_model(
+                        provider=active_provider,
+                        target_model=active_model,
+                        top_n=active_top_n,
+                        **kwargs
+                    )
+                    logger.info(
+                        f"Reranker 模型已加载入缓存池 | Provider: {active_provider} | Model: {active_model} | TopN: {active_top_n}")
 
         return cls._reranker_models[cache_key]
 

@@ -2,7 +2,7 @@ import base64
 import io
 import os
 import time
-import logging
+from backend.core.logger import get_logger
 import requests
 from langchain_core.messages import HumanMessage
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -15,7 +15,7 @@ try:
 except ImportError:
     Image = None
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class VisionProcessor:
@@ -33,17 +33,28 @@ class VisionProcessor:
             max_workers: int = 2,
             context_window: int = 2,
             timeout_seconds: int = 30,
-            min_image_width: int = 10,  # 最小宽度阈值
-            min_image_height: int = 10,  # 最小高度阈值
-            max_retries: int = 3  # 最大重试次数
+            min_image_width: int = 10,
+            min_image_height: int = 10,
+            max_retries: int = 3
     ):
-        self.vision_model = get_chat_model(settings.vision_model_name)
-        self.executor = ThreadPoolExecutor(max_workers=max_workers)
+        self._vision_model = None
+        self._executor = None
+        self.max_workers = max_workers
         self.context_window = context_window
         self.timeout = timeout_seconds
         self.min_w = min_image_width
         self.min_h = min_image_height
         self.max_retries = max_retries
+
+    def _get_model(self):
+        if self._vision_model is None:
+            self._vision_model = get_chat_model(settings.vision_model_name, settings.vision_base_url, settings.vision_api_key)
+        return self._vision_model
+
+    def _get_executor(self):
+        if self._executor is None:
+            self._executor = ThreadPoolExecutor(max_workers=self.max_workers)
+        return self._executor
 
     def _load_and_validate_image(self, data: Union[bytes, str]) -> Optional[Any]:
         """
@@ -260,7 +271,7 @@ class VisionProcessor:
                         }
                     ]
                 )
-                response = self.vision_model.invoke([message])
+                response = self._get_model().invoke([message])
                 return response.content
             except Exception as e:
                 if attempt == self.max_retries - 1:
@@ -281,7 +292,7 @@ class VisionProcessor:
 
         logger.info(f"Processing {len(tasks)} candidate images...")
 
-        futures = {self.executor.submit(self._worker, t): t for t in tasks}
+        futures = {self._get_executor().submit(self._worker, t): t for t in tasks}
 
         success_count = 0
         for future in as_completed(futures):

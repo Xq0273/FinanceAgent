@@ -1,290 +1,368 @@
 import asyncio
 import json
-import logging
+from backend.core.logger import get_logger
 import time
-from typing import AsyncGenerator, Optional, Dict, Any
+from typing import AsyncGenerator, Optional
 
-from langgraph.graph.state import CompiledStateGraph
 from langchain_core.messages import HumanMessage
+from langgraph.graph.state import CompiledStateGraph
 
-from backend.agent.memory import ShortTermMemoryManager, LongTermMemoryManager
-from backend.rag.reranker.reranker import get_reranker
-from backend.rag.retriever.retriever import get_retriever
+from backend.core.harness import WorkflowContext
+from backend.core.rate_limiter import TokenBucket
+from backend.memory.manager import MemoryManager
+from backend.memory.short_term import ShortTermMemoryManager
 from backend.services import SemanticCacheService
+from backend.graph.nodes.orchestrator import has_financial_terms
+from backend.graph.state import AgentState
+from backend.core.exceptions import ToolException, ModelLayerException
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
+
+NODE_LABELS = {
+    "orchestrator": "正在分析您的需求...",
+    "dispatcher": "正在调度任务...",
+    "researcher": "正在检索财报数据...",
+    "analyst": "正在分析财务指标...",
+    "writer": "正在生成研报...",
+    "human_review": "等待审批...",
+    "answer_agent": "正在整理最终回复...",
+}
 
 
 class ChatService:
-    def __init__(self, workflow_app: CompiledStateGraph):
-        self.workflow_app = workflow_app
-        self.short_mem = ShortTermMemoryManager()
-        self.long_mem = LongTermMemoryManager()
-        self.cache_service = SemanticCacheService()
-        self._background_tasks = set()
+    def __init__(self, workflow: CompiledStateGraph, memory: MemoryManager):
+        self.workflow = workflow
+        self.memory = memory
+        self.stm = ShortTermMemoryManager()
+        self.cache = SemanticCacheService()
+        self._bg_tasks: set[asyncio.Task] = set()
 
     async def initialize(self):
-        logger.info("[ChatService] 正在执行底层异步资源初始化...")
-        await get_retriever()
-        await get_reranker()
-        await self.cache_service.init_vector_index()
-        await self.short_mem.initialize()
-        logger.info("[ChatService] 资源初始化完毕，服务就绪！")
+        await self.cache.init_vector_index()
+        await self.stm.initialize()
+        self._bucket = TokenBucket(rate=10, capacity=20)
 
-    async def _load_memory_to_state(self, session_id: str, user_id: Optional[str] = None) -> Dict[str, Any]:
-        """长短记忆加载"""
-        short_term_summary = ""
-        long_term_preferences = ""
+    async def _invoke(self, query: str, ctx: WorkflowContext) -> AsyncGenerator[dict, None]:
+        memory_context = ""
+        if ctx.user_id:
+            ltm = await self.memory.load_context(ctx.user_id, query)
+            stm = await self.stm.get_compressed_context(ctx.session_id, ctx.user_id)
+            memory_context = "\n\n".join(filter(None, [stm, ltm]))
 
-        if session_id and user_id:
-            await self.short_mem.initialize()
-            short_term_summary = await self.short_mem.get_compressed_context(session_id, user_id) or ""
-
-        if user_id:
-            await self.long_mem.initialize()
-            long_term_preferences = await self.long_mem.get_preference_for_context(user_id) or ""
-
-        return {
-            "short_term_summary": short_term_summary,
-            "long_term_preferences": long_term_preferences
+        config = {
+            "configurable": {"thread_id": ctx.session_id},
+            "tags": [ctx.trace_id],
         }
 
-    def _build_config(self, session_id: str) -> Dict[str, Any]:
-        return {"configurable": {"thread_id": session_id}}
-
-    async def chat(self, query: str, session_id: str = "default", user_id: Optional[str] = None) -> Dict[str, Any]:
-        start_time = time.time()
-
-        logger.info(f"开始处理聊天请求 | 会话ID: {session_id} | 用户ID: {user_id}")
-        cached_result = await self.cache_service.get_by_query(query)
-        if cached_result:
-            logger.info(f"L1 缓存命中！直接返回 | 耗时: {round((time.time() - start_time) * 1000, 2)}ms")
-
-            await self.short_mem.add_message(session_id, "user", query, user_id)
-            await self.short_mem.add_message(session_id, "assistant", cached_result, user_id)
-            return {
-                "status": "completed",
-                "session_id": session_id,
-                "answer": cached_result,
-                "cached": True
-            }
-
-        memory_data = await self._load_memory_to_state(session_id, user_id)
-        config = self._build_config(session_id)
-
-        initial_state = {
-            "query": query,
-            "user_id": user_id,
+        initial_state: AgentState = {
+            "user_query": query,
+            "memory_context": memory_context,
             "messages": [HumanMessage(content=query)],
-            "short_term_summary": memory_data.get("short_term_summary", ""),
-            "long_term_preferences": memory_data.get("long_term_preferences", "")
+            "next_action": "dispatch",
+            "plan": [],
+            "current_task": {},
+            "current_tasks": [],
+            "step_count": 0,
+            "no_progress_count": 0,
+            "replan_count": 0,
+            "awaiting_user_response": False,
+            "review_status": "",
+            "review_comment": "",
+            "draft_metadata": {},
+            "writer_attempt": 0,
+            "research_data": {},
+            "analysis_data": {},
+            "report_draft": "",
+            "final_output": "",
+            "needs_human_review": False,
+            "_prev_done_count": 0,
         }
 
-        try:
-            await self.short_mem.add_message(session_id, "user", query, user_id)
-            final_state = await self.workflow_app.ainvoke(initial_state, config=config)
-            state_snapshot = await self.workflow_app.aget_state(config)
+        current_node: str = ""
+        async for event in self.workflow.astream_events(
+            initial_state, config=config, version="v2"
+        ):
+            kind = event["event"]
+            name = event.get("name", "")
 
-            if state_snapshot.next and "human_approval" in state_snapshot.next:
-                logger.warning(f"系统已挂起！等待用户审批研报。会话ID: {session_id}")
-                draft = final_state.get("final_report", "草稿生成异常，未能获取。")
-                return {
-                    "status": "requires_approval",
-                    "session_id": session_id,
-                    "message": "深度研报草稿已生成，请审批。",
-                    "draft_content": draft
+            if kind == "on_chain_start" and name in NODE_LABELS:
+                current_node = name
+                yield {"type": "node_start", "node": name, "agent_status": NODE_LABELS[name]}
+
+            elif kind == "on_chain_end" and name == current_node:
+                current_node = ""
+
+            elif kind == "on_chat_model_stream" and current_node == "answer_agent":
+                chunk = event["data"]["chunk"]
+                if chunk.content:
+                    yield {"type": "token", "content": chunk.content}
+
+            elif kind == "on_tool_end":
+                output = event["data"].get("output", "")
+                name = event.get("name", "")
+                preview = {
+                    "tool_name": name,
+                    "status": "success" if output else "error",
+                    "output": str(output)[:120],
                 }
+                yield {"type": "tool_result", "preview": preview}
 
-            final_report = final_state.get("final_report", "")
-            if final_report:
-                answer = final_report
-            else:
-                messages = final_state.get("messages", [])
-                answer = messages[-1].content if messages else "系统未能生成有效回复。"
+    async def _resume_after_interrupt(
+        self, ctx: WorkflowContext, state_update: Optional[dict] = None
+    ) -> AsyncGenerator[dict, None]:
+        config = {
+            "configurable": {"thread_id": ctx.session_id},
+            "tags": [ctx.trace_id],
+        }
+        # 如果存在状态更新（如审核结果），在恢复前先更新工作流状态
+        if state_update:
+            await self.workflow.aupdate_state(config, state_update, as_node="human_review")
+        async for event in self.workflow.astream_events(
+            None, config=config, version="v2"
+        ):
+            kind = event["event"]
+            if kind == "on_chat_model_stream":
+                chunk = event["data"]["chunk"]
+                if chunk.content:
+                    yield {"type": "token", "content": chunk.content}
 
-            if answer.strip():
-                await self.short_mem.add_message(session_id, "assistant", answer, user_id)
-                await self.cache_service.set(query, answer)
-            if user_id:
-                task = asyncio.create_task(self.long_mem.extract_and_update_preferences(user_id, query))
-                self._background_tasks.add(task)
-                task.add_done_callback(self._background_tasks.discard)
+    async def _get_state(self, session_id: str) -> Optional[dict]:
+        config = {"configurable": {"thread_id": session_id}}
+        for attempt in range(3):
+            try:
+                snapshot = await self.workflow.aget_state(config)
+                if snapshot and snapshot.values:
+                    values = dict(snapshot.values)
+                    next_nodes = getattr(snapshot, 'next', ()) or ()
+                    is_interrupted = len(next_nodes) > 0
+                    values['_is_interrupted'] = is_interrupted
+                    values['_next_nodes'] = list(next_nodes)
+                    logger.info(f"[GetState] 成功 | thread={session_id} | interrupted={is_interrupted} | next={next_nodes}")
+                    return values
+                if attempt < 2:
+                    logger.warning(f"[GetState] 快照为空，重试 {attempt+1}/3 | thread={session_id}")
+                    await asyncio.sleep(0.3)
+            except Exception as e:
+                logger.error(f"[GetState] 异常 attempt={attempt+1}/3 | thread={session_id} | {type(e).__name__}: {e}")
+                if attempt < 2:
+                    await asyncio.sleep(0.3)
+        logger.error(f"[GetState] 最终失败 | thread={session_id}")
+        return None
 
-            duration_ms = round((time.time() - start_time) * 1000, 2)
-            logger.info(f"聊天完成 | 会话ID: {session_id} | 耗时: {duration_ms}ms")
+    async def stream_chat(
+        self, query: str, session_id: str = "default", user_id: Optional[str] = None
+    ) -> AsyncGenerator[str, None]:
+        start = time.time()
 
-            return {
-                "status": "completed",
-                "session_id": session_id,
-                "answer": answer
-            }
+        tenant = user_id or session_id
+        if not await self._bucket.acquire(tenant):
+            yield f"data: {json.dumps({'error': '请求过于频繁，请稍后再试。'})}\n\n"
+            return
 
-        except Exception as e:
-            logger.error(f"聊天失败 | 会话ID: {session_id} | 错误: {str(e)}", exc_info=True)
-            return {"status": "error", "message": f"处理请求时发生错误: {str(e)}"}
-
-    async def stream_chat(self, query: str, session_id: str = "default", user_id: Optional[str] = None) -> \
-            AsyncGenerator[str, None]:
-        """流式输出"""
-        start_time = time.time()
-
-        logger.info(f"开始流式处理聊天请求 | 会话ID: {session_id}")
-
-        cached_result = await self.cache_service.get_by_query(query)
-        if cached_result:
-            logger.info("L1 缓存命中！触发极速流式返回")
-            await self.short_mem.add_message(session_id, "user", query, user_id)
-            await self.short_mem.add_message(session_id, "assistant", cached_result, user_id)
-
-            chunk_size = 10
-            for i in range(0, len(cached_result), chunk_size):
-                yield f"data: {json.dumps({'content': cached_result[i:i + chunk_size], 'cached': True})}\n\n"
+        if len(query) < 10 and not has_financial_terms(query):
+            reply = "您好！有什么金融问题我可以帮您？"
+            yield f"data: {json.dumps({'content': reply})}\n\n"
             yield f"data: {json.dumps({'done': True})}\n\n"
             return
-        memory_data = await self._load_memory_to_state(session_id, user_id)
 
-        config = self._build_config(session_id)
-        initial_state = {
-            "query": query,
-            "user_id": user_id,
-            "messages": [HumanMessage(content=query)],
-            "short_term_summary": memory_data.get("short_term_summary", ""),
-            "long_term_preferences": memory_data.get("long_term_preferences", ""),
+        cached = await self.cache.get_by_query(query)
+        if cached:
+            for i in range(0, len(cached), 10):
+                yield f"data: {json.dumps({'content': cached[i:i + 10], 'cached': True})}\n\n"
+            yield f"data: {json.dumps({'done': True})}\n\n"
+            return
 
-            "current_task": "",
-            "research_count": 0,
-            "next_node": "DirectResponseNode",
-            "has_system_error": False,
-            "needs_human_approval": True,
-            "collected_data": "",
-            "final_report": ""
-        }
+        ctx = WorkflowContext(session_id=session_id, user_id=user_id or "")
 
         try:
-            await self.short_mem.add_message(session_id, "user", query, user_id)
-            has_streamed_natively = False
-            async for event in self.workflow_app.astream_events(initial_state, config=config, version="v2"):
-                kind = event["event"]
+            answer_tokens_streamed = False
+            async for event in self._invoke(query, ctx):
+                if event["type"] == "node_start":
+                    yield f"data: {json.dumps({'agent_status': event.get('agent_status', '')})}\n\n"
+                elif event["type"] == "token":
+                    answer_tokens_streamed = True
+                    yield f"data: {json.dumps({'content': event['content']})}\n\n"
+                elif event["type"] == "tool_result":
+                    preview = event.get("preview", {})
+                    yield f"data: {json.dumps({'tool_preview': preview}, ensure_ascii=False)}\n\n"
 
-                if kind == "on_chain_start":
-                    node_name = event.get("name")
-                    if node_name == "data_researcher":
-                        yield f"data: {json.dumps({'agent_status': '数据研究员正在并发检索底层财务数据...'})}\n\n"
-                    elif node_name == "writer_subgraph":
-                        yield f"data: {json.dumps({'agent_status': '主笔与审计员正在沙盒中进行深度推演...'})}\n\n"
+            # 在流式响应结束后获取最终状态
+            state = await self._get_state(session_id)
 
-                    elif node_name == "direct_response":
-                        yield f"data: {json.dumps({'agent_status': '解答部正在为您生成极速回复...'})}\n\n"
-                if kind == "on_chat_model_stream":
-                    event_tags = event.get("tags", [])
-                    if "final_responder" in event_tags:
-                        chunk = event["data"]["chunk"]
-                        if chunk.content:
-                            has_streamed_natively = True
-                            yield f"data: {json.dumps({'content': chunk.content})}\n\n"
-
-            state_snapshot = await self.workflow_app.aget_state(config)
-            state_values = state_snapshot.values
-
-            if state_snapshot.next and "human_approval" in state_snapshot.next:
-                logger.warning(f"流式输出在断点处挂起！等待审批。")
-                draft = state_snapshot.values.get("final_report", "草稿获取异常")
-
-                yield f"data: {json.dumps({'status': 'requires_approval', 'message': '研报草稿已生成，请审批', 'draft_content': draft})}\n\n"
-            else:
-                final_report = state_values.get("final_report", "")
-                final_answer = ""
-
-                if final_report:
-                    # 如果有研报，触发后台模拟流式推送
-                    logger.info("提取到直接完结的静默研报，执行切片模拟推送...")
-                    final_answer = final_report
-                    chunk_size = 15
-                    for i in range(0, len(final_answer), chunk_size):
-                        yield f"data: {json.dumps({'content': final_answer[i:i + chunk_size]})}\n\n"
-                        await asyncio.sleep(0.01)
-                else:
-                    # 如果没有研报，说明是普通对话兜底
-                    final_messages = state_values.get("messages", [])
-                    if final_messages:
-                        final_answer = final_messages[-1].content
-                        if not has_streamed_natively:
-                            yield f"data: {json.dumps({'content': final_answer})}\n\n"
-
-                # 后台落盘与长记忆更新
-                if final_answer:
-                    logger.info("语义缓存中...")
-                    await self.short_mem.add_message(session_id, "assistant", final_answer, user_id)
-                    await self.cache_service.set(query, final_answer)
-
-                # 更新长记忆
-                if user_id:
-                    logger.info("更新长期记忆...")
-                    task = asyncio.create_task(self.long_mem.extract_and_update_preferences(user_id, query))
-                    self._background_tasks.add(task)
-                    task.add_done_callback(self._background_tasks.discard)
-
+            if state is None:
+                logger.warning(f"[StreamChat] 状态获取失败，降级 | 会话:{session_id}")
+                if answer_tokens_streamed:
+                    yield f"data: {json.dumps({'done': True})}\n\n"
+                    return
+                degraded = "抱歉，系统处理您的请求时遇到内部异常。请稍后重试或简化您的问题。"
+                for i in range(0, len(degraded), 15):
+                    yield f"data: {json.dumps({'content': degraded[i:i + 15]})}\n\n"
+                    await asyncio.sleep(0.005)
                 yield f"data: {json.dumps({'done': True})}\n\n"
+                return
 
-            duration_ms = round((time.time() - start_time) * 1000, 2)
-            logger.info(f"流式响应通道关闭 | 会话ID: {session_id} | 耗时: {duration_ms}ms")
+            is_interrupted = state.get('_is_interrupted', False)
+            needs_review = state.get("needs_human_review", False)
+
+            if is_interrupted and needs_review:
+                draft = state.get("report_draft", "")
+                logger.info(f"[StreamChat] 触发审批 | 会话:{session_id} | 草稿长度:{len(draft)}")
+                yield f"data: {json.dumps({'status': 'requires_approval', 'draft_content': draft, 'session_id': session_id})}\n\n"
+                return
+
+            if answer_tokens_streamed:
+                answer = state.get("final_output", "") or state.get("report_draft", "")
+                if answer:
+                    if len(query) >= 10 or has_financial_terms(query):
+                        self._bg_task(self.cache.set(query, answer))
+                    self._bg_task(self.memory.save(user_id or "", query, answer))
+                    self._bg_task(self.stm.add_message(session_id, "user", query, user_id))
+                    self._bg_task(self.stm.add_message(session_id, "assistant", answer, user_id))
+                yield f"data: {json.dumps({'done': True})}\n\n"
+                return
+
+            answer = state.get("final_output", "") or state.get("report_draft", "")
+            if answer:
+                for i in range(0, len(answer), 15):
+                    yield f"data: {json.dumps({'content': answer[i:i + 15]})}\n\n"
+                    await asyncio.sleep(0.005)
+                # 条件性缓存机制：仅对有价值的查询进行缓存
+                if len(query) >= 10 or has_financial_terms(query):
+                    self._bg_task(self.cache.set(query, answer))
+                # 后台异步执行后续任务（不阻塞响应流）
+                # 保存长短期记忆
+                self._bg_task(self.memory.save(user_id or "", query, answer))
+                self._bg_task(self.stm.add_message(session_id, "user", query, user_id))
+                self._bg_task(self.stm.add_message(session_id, "assistant", answer, user_id))
+
+            yield f"data: {json.dumps({'done': True})}\n\n"
+
+            # 计算并记录本次会话耗时
+            elapsed = round((time.time() - start) * 1000, 2)
+            logger.info(f"流式完成 | 会话:{session_id} | 耗时:{elapsed}ms")
 
         except Exception as e:
-            logger.error(f"流式响应异常: {str(e)}", exc_info=True)
-            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+            err_type = type(e).__name__
+            if isinstance(e, ToolException):
+                logger.error(f"流式异常 [{err_type}] 工具 {e.tool_name}: {e.detail}")
+            elif isinstance(e, ModelLayerException):
+                logger.error(f"流式异常 [{err_type}] 模型: {e.detail}")
+            else:
+                logger.error(f"流式异常 [{err_type}]: {e}", exc_info=True)
+            yield f"data: {json.dumps({'error': f'{err_type}: {str(e)[:100]}'})}\n\n"
+            yield f"data: {json.dumps({'done': True})}\n\n"
 
-    async def approve_workflow(self, session_id: str, is_approved: bool = True, user_id: Optional[str] = None) -> Dict[
-        str, Any]:
-        """
-        前端用户点击“同意并生成”或“拒绝”时调用的接口。
-        """
-        logger.info(f"收到人工审批指令 | 会话ID: {session_id} | 结果: {is_approved}")
-        config = self._build_config(session_id)
+    async def chat(
+        self, query: str, session_id: str = "default", user_id: Optional[str] = None
+    ) -> dict:
+        start = time.time()
 
+        if len(query) < 10 and not has_financial_terms(query):
+            return {"status": "completed", "session_id": session_id, "answer": "您好！有什么金融问题我可以帮您？"}
+
+        cached = await self.cache.get_by_query(query)
+        if cached:
+            return {"status": "completed", "session_id": session_id, "answer": cached, "cached": True}
+
+        ctx = WorkflowContext(session_id=session_id, user_id=user_id or "")
+        async for _ in self._invoke(query, ctx):
+            pass
+
+        state = await self._get_state(session_id)
+        if not state:
+            return {"status": "error", "message": "处理失败"}
+
+        if state.get("needs_human_review"):
+            return {
+                "status": "requires_approval",
+                "session_id": session_id,
+                "draft_content": state.get("report_draft", ""),
+                "message": "研报草稿已生成，请审批。",
+            }
+
+        answer = state.get("final_output", "") or state.get("report_draft", "")
+        if answer:
+            if len(query) >= 10 or has_financial_terms(query):
+                self._bg_task(self.cache.set(query, answer))
+            self._bg_task(self.memory.save(user_id or "", query, answer))
+            self._bg_task(self.stm.add_message(session_id, "user", query, user_id))
+            self._bg_task(self.stm.add_message(session_id, "assistant", answer, user_id))
+
+        elapsed = round((time.time() - start) * 1000, 2)
+        logger.info(f"同步完成 | 会话:{session_id} | 耗时:{elapsed}ms")
+        return {"status": "completed", "session_id": session_id, "answer": answer}
+
+    async def approve_workflow(
+        self, session_id: str, is_approved: bool = True,
+        user_id: Optional[str] = None, feedback: str = ""
+    ) -> AsyncGenerator[str, None]:
         try:
-            state_snapshot = await self.workflow_app.aget_state(config)
-            if not state_snapshot.next or "human_approval" not in state_snapshot.next:
-                yield f"data: {json.dumps({'error': '该会话当前未处于待审批状态。'})}\n\n"
+            ctx = WorkflowContext(session_id=session_id, user_id=user_id or "")
+            state = await self._get_state(session_id)
+            if not state:
+                yield f"data: {json.dumps({'error': '会话不存在'})}\n\n"
                 return
 
             if not is_approved:
-                logger.info(f"用户拒绝了研报，流程终止。")
-                await self.workflow_app.aupdate_state(config, {"feedback": "已手动取消"}, as_node="human_approval")
-                await self.workflow_app.ainvoke(None, config=config)
-                yield f"data: {json.dumps({'content': '您已取消最终研报的生成。', 'done': True})}\n\n"
+                feedback = feedback or "用户驳回，请修正报告中的数据或表达。"
+                logger.info(f"[Approve] 驳回重写: {feedback[:80]}")
+                yield f"data: {json.dumps({'agent_status': '驳回，正在根据反馈重写研报...'})}\n\n"
+                async for event in self._resume_after_interrupt(
+                    ctx, {"review_status": "rejected", "review_comment": feedback, "needs_human_review": True}
+                ):
+                    if event["type"] == "token":
+                        yield f"data: {json.dumps({'content': event['content']})}\n\n"
+                    elif event["type"] == "node_start" and event.get("node") == "writer":
+                        yield f"data: {json.dumps({'agent_status': '正在重写研报...'})}\n\n"
+                yield f"data: {json.dumps({'done': True})}\n\n"
                 return
-
-            logger.info(f"用户已审批通过！")
-
-            original_query = state_snapshot.values.get("query", "")
-            draft = state_snapshot.values.get("final_report", "研报最终交付成功。")
-
-            await self.workflow_app.aupdate_state(config, {"feedback": "approved"}, as_node="human_approval")
-
-            await self.workflow_app.ainvoke(None, config=config)
 
             yield f"data: {json.dumps({'agent_status': '审批通过，正在交付最终研报...'})}\n\n"
 
-            chunk_size = 15
-            for i in range(0, len(draft), chunk_size):
-                yield f"data: {json.dumps({'content': draft[i:i + chunk_size]})}\n\n"
-                await asyncio.sleep(0.01)
+            draft = state.get("report_draft", "")
+            async for event in self._resume_after_interrupt(
+                ctx, {"review_status": "approved", "needs_human_review": False}
+            ):
+                if event["type"] == "token":
+                    yield f"data: {json.dumps({'content': event['content']})}\n\n"
 
-            await self.short_mem.add_message(session_id, "assistant", draft, user_id)
+            final_state = await self._get_state(session_id)
+            answer = final_state.get("final_output", "") or draft if final_state else draft
 
+            if not answer:
+                for i in range(0, len(draft), 15):
+                    yield f"data: {json.dumps({'content': draft[i:i + 15]})}\n\n"
+                    await asyncio.sleep(0.005)
+                answer = draft
+
+            original_query = state.get("user_query", "")
             if original_query:
-                logger.info("审批研报完成，正在写入语义缓存...")
-                cache_task = asyncio.create_task(self.cache_service.set(original_query, draft))
-                self._background_tasks.add(cache_task)
-                cache_task.add_done_callback(self._background_tasks.discard)
-
-                if user_id:
-                    logger.info("审批研报完成，正在更新长期记忆...")
-                    task = asyncio.create_task(self.long_mem.extract_and_update_preferences(user_id, original_query))
-                    self._background_tasks.add(task)
-                    task.add_done_callback(self._background_tasks.discard)
+                if len(original_query) >= 10 or has_financial_terms(original_query):
+                    self._bg_task(self.cache.set(original_query, answer))
+                self._bg_task(self.memory.save(user_id or "", original_query, answer))
+                self._bg_task(self.stm.add_message(session_id, "user", original_query, user_id))
+                self._bg_task(self.stm.add_message(session_id, "assistant", answer, user_id))
 
             yield f"data: {json.dumps({'done': True})}\n\n"
+
         except Exception as e:
-            logger.error(f"审批唤醒失败 | 会话ID: {session_id} | 错误: {str(e)}", exc_info=True)
-            yield f"data: {json.dumps({'error': f'继续生成时发生错误: {str(e)}'})}\n\n"
+            err_type = type(e).__name__
+            if isinstance(e, ToolException):
+                logger.error(f"[Approve] 工具异常 {e.tool_name}: {e.detail}")
+            elif isinstance(e, ModelLayerException):
+                logger.error(f"[Approve] 模型异常: {e.detail}")
+            else:
+                logger.error(f"[Approve] 异常: {err_type} {e}", exc_info=True)
+            yield f"data: {json.dumps({'error': f'审批流程异常: {err_type}', 'done': True})}\n\n"
+
+    def _bg_task(self, coro):
+        task = asyncio.create_task(coro)
+        self._bg_tasks.add(task)
+        def _done(t: asyncio.Task):
+            self._bg_tasks.discard(t)
+            if t.cancelled():
+                return
+            exc = t.exception()
+            if exc:
+                logger.error(f"[ChatService] 后台任务异常: {type(exc).__name__}: {exc}")
+        task.add_done_callback(_done)

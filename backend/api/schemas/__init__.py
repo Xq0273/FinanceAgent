@@ -10,12 +10,10 @@ from backend.api.schemas.chat import (
 
 from backend.api.schemas.document import (
     DocumentStatus,
-    DocumentIngestRequest,
     DocumentIngestResponse,
     DocumentIngestResult,
     DocumentInfo,
     IngestProgress,
-    BatchIngestRequest,
     BatchIngestResponse
 )
 
@@ -29,11 +27,9 @@ __all__ = [
     "SessionInfo",
     "ApprovalRequest",
     "DocumentStatus",
-    "DocumentIngestRequest",
     "DocumentIngestResponse",
     "DocumentIngestResult",
     "DocumentInfo",
     "IngestProgress",
-    "BatchIngestRequest",
     "BatchIngestResponse"
 ]

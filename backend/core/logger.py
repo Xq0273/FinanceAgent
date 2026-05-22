@@ -1,12 +1,12 @@
 import logging
 import sys
-from typing import Optional
 from pathlib import Path
-from logging.handlers import RotatingFileHandler
 import contextvars
 from datetime import datetime
 import json
 import re
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
 trace_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("trace_id", default="-")
 
@@ -16,8 +16,7 @@ LOGGER_CONFIG = {
     "langchain": logging.WARNING,
     "httpx": logging.WARNING,
     "httpcore": logging.WARNING,
-    "elasticsearch": logging.WARNING,
-    "elastic_transport": logging.WARNING
+
 }
 
 SENSITIVE_PATTERNS = [
@@ -104,46 +103,48 @@ class StandardFormatter(logging.Formatter):
 
 def setup_logger(
         name: str = "backend",
-        level: int = logging.INFO,
-        log_file: Optional[str] = None,
-        use_json: bool = False
+        level: int = logging.INFO
 ) -> logging.Logger:
-    """配置并返回日志记录器"""
     logger = logging.getLogger(name)
-
     if logger.handlers:
         return logger
-
     logger.setLevel(level)
-
     formatter = StandardFormatter(
         fmt="%(asctime)s | %(levelname)-8s | %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S"
     )
-
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setFormatter(formatter)
     logger.addHandler(console_handler)
-
-    if log_file:
-        log_path = Path(log_file)
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-
-        file_handler = RotatingFileHandler(
-            filename=log_file,
-            maxBytes=50 * 1024 * 1024,
-            backupCount=5,
-            encoding="utf-8"
-        )
-        file_formatter = StructuredFormatter(use_json=use_json)
-        file_handler.setFormatter(file_formatter)
-        logger.addHandler(file_handler)
-
     for log_name, log_level in LOGGER_CONFIG.items():
         logging.getLogger(log_name).setLevel(log_level)
-
     return logger
 
 
-# 初始化默认 logger
-default_logger = setup_logger(log_file="logs/finance_rag.log", use_json=True)
+def setup_file_handler(log_file: str, use_json: bool = False, logger_name: str = "backend"):
+    target = logging.getLogger(logger_name)
+    for h in target.handlers[:]:
+        if isinstance(h, logging.FileHandler):
+            target.removeHandler(h)
+    log_path = _PROJECT_ROOT / log_file
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    file_handler = logging.FileHandler(
+        filename=str(log_path),
+        mode='w',
+        encoding="utf-8"
+    )
+    file_formatter = StructuredFormatter(
+        fmt="%(asctime)s | %(levelname)-8s | %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+        use_json=use_json
+    )
+    file_handler.setFormatter(file_formatter)
+    target.addHandler(file_handler)
+
+
+def get_logger(name: str) -> logging.Logger:
+    """获取统一配置的应用日志器"""
+    return logging.getLogger(name)
+
+
+default_logger = setup_logger()

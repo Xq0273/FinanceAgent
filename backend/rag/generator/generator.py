@@ -1,11 +1,11 @@
-import logging
+from backend.core.logger import get_logger
 from typing import List, Generator
 from openai import OpenAI
 from llama_index.core.schema import NodeWithScore
 import sys
 from backend.core.settings import settings
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 FINANCE_RAG_SYSTEM_PROMPT = """你是一个严谨的专业金融分析师助手。
 你的任务是根据提供的【参考资料】，准确地回答用户的【问题】。
@@ -108,8 +108,8 @@ if __name__ == "__main__":
 
 
     async def test_generator():
-        retriever = EnterpriseHybridRetriever()
-        reranker = EnterpriseRerankerPipeline()
+        retriever = await EnterpriseHybridRetriever.get_instance()
+        reranker = await EnterpriseRerankerPipeline.get_instance()
         generator = EnterpriseGenerator()
 
         query = "比亚迪上半年的营业收入是多少？"
@@ -119,7 +119,7 @@ if __name__ == "__main__":
 
         nodes = await retriever.retrieve(query=query, filter_dict=filters)
 
-        nodes = reranker.rerank(query=query, initial_nodes=nodes)
+        nodes = await reranker.rerank(query=query, initial_nodes=nodes)
 
         print("\nAI: ", end="")
 

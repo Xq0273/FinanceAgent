@@ -11,6 +11,7 @@
   --success-color: #10b981;
   --warning-color: #f59e0b;
   --error-color: #ef4444;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 * {
@@ -24,45 +25,106 @@ html, body, #root {
   width: 100%;
 }
 
+/* ==============================
+   Layer 1: 三层景深背景系统
+   ============================== */
 body {
   min-height: 100vh;
-  background: linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #0f172a 100%);
-  color: #f8fafc;
+  background:
+    /* Layer 3: 点阵纹理 */
+    radial-gradient(circle, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    /* Layer 2: 深邃径向渐变基底 */
+    radial-gradient(ellipse at 50% 0%, #1e293b 0%, #0b1120 70%);
+  background-size:
+    24px 24px,
+    100% 100%;
+  color: #f1f5f9;
   overflow: hidden;
+  position: relative;
 }
 
+/* Layer 3: 环境光晕 (通过伪元素避免干扰布局) */
+body::before,
+body::after {
+  content: '';
+  position: fixed;
+  pointer-events: none;
+  z-index: 0;
+}
+
+body::before {
+  top: -20%;
+  left: -10%;
+  width: 60%;
+  height: 60%;
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.10) 0%, transparent 70%);
+  filter: blur(120px);
+}
+
+body::after {
+  bottom: -20%;
+  right: -10%;
+  width: 50%;
+  height: 50%;
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.08) 0%, transparent 70%);
+  filter: blur(120px);
+}
+
+/* 所有内容在 z-index 1 之上 */
+#root {
+  position: relative;
+  z-index: 1;
+}
+
+/* ==============================
+   滚动条精简化
+   ============================== */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 4px;
+  height: 4px;
+  transition: width 0.2s ease;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 3px;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.10);
+  border-radius: 2px;
+  transition: all 0.2s ease;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.25);
+  width: 8px;
 }
 
+*:hover::-webkit-scrollbar {
+  width: 6px;
+}
+
+/* ==============================
+   关键帧动画
+   ============================== */
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(10px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes slideInLeft {
-  from { opacity: 0; transform: translateX(-20px); }
-  to { opacity: 1; transform: translateX(0); }
+  from { opacity: 0; transform: translateX(-24px) scale(0.98); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
 }
 
 @keyframes slideInRight {
-  from { opacity: 0; transform: translateX(20px); }
-  to { opacity: 1; transform: translateX(0); }
+  from { opacity: 0; transform: translateX(24px) scale(0.98); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes pulse {
@@ -75,22 +137,120 @@ body {
   to { width: 100%; }
 }
 
+@keyframes breathe {
+  0%, 100% { transform: scale(1); opacity: 0.6; }
+  50% { transform: scale(1.05); opacity: 1; }
+}
+
+@keyframes glow-pulse {
+  0%, 100% { box-shadow: 0 0 20px rgba(59, 130, 246, 0.15); }
+  50% { box-shadow: 0 0 40px rgba(59, 130, 246, 0.30); }
+}
+
+/* ==============================
+   动画工具类
+   ============================== */
 .animate-fadeIn {
-  animation: fadeIn 0.4s ease-out;
+  animation: fadeIn 0.5s var(--ease-out-expo);
 }
 
 .animate-slideInLeft {
-  animation: slideInLeft 0.4s ease-out;
+  animation: slideInLeft 0.5s var(--ease-out-expo);
 }
 
 .animate-slideInRight {
-  animation: slideInRight 0.4s ease-out;
+  animation: slideInRight 0.5s var(--ease-out-expo);
+}
+
+.animate-slideUp {
+  animation: slideUp 0.5s var(--ease-out-expo);
 }
 
 .animate-pulse-slow {
   animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
+.animate-breathe {
+  animation: breathe 3s var(--ease-out-expo) infinite;
+}
+
+.animate-glow-pulse {
+  animation: glow-pulse 2s var(--ease-out-expo) infinite;
+}
+
+/* ==============================
+   毛玻璃系统
+   ============================== */
+.glass-card {
+  background: rgba(255, 255, 255, 0.02);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 12px;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.05) inset,
+    0 8px 32px rgba(0, 0, 0, 0.3);
+}
+
+.glass-card-hover:hover {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.08) inset,
+    0 12px 40px rgba(0, 0, 0, 0.4);
+  transition: all 0.3s var(--ease-out-expo);
+}
+
+.glass-float {
+  background: rgba(15, 23, 42, 0.7);
+  backdrop-filter: blur(32px);
+  -webkit-backdrop-filter: blur(32px);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    0 -4px 24px rgba(0, 0, 0, 0.3),
+    0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+}
+
+/* ==============================
+   渐变文字
+   ============================== */
+.text-gradient {
+  background: linear-gradient(135deg, #60a5fa 0%, #a78bfa 50%, #f472b6 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.text-gradient-subtle {
+  background: linear-gradient(135deg, #94a3b8 0%, #64748b 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* ==============================
+   环境发光装饰
+   ============================== */
+.glow-blue {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.15) 0%, transparent 70%);
+  filter: blur(100px);
+}
+
+.glow-purple {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.12) 0%, transparent 70%);
+  filter: blur(100px);
+}
+
+/* ==============================
+   Ant Design 覆写
+   ============================== */
 .chat-container {
   display: flex;
   flex-direction: column;
@@ -103,96 +263,102 @@ body {
 }
 
 .ant-layout-header {
-  background: rgba(15, 23, 42, 0.8) !important;
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(15, 23, 42, 0.7) !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .ant-layout-sider {
-  background: rgba(15, 23, 42, 0.9) !important;
-  backdrop-filter: blur(12px);
-  border-right: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(11, 17, 32, 0.8) !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: 1px 0 8px rgba(0, 0, 0, 0.2) inset;
 }
 
 .ant-btn-primary {
   background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%) !important;
   border: none !important;
-  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
-  transition: all 0.3s ease;
+  box-shadow: 0 4px 16px rgba(59, 130, 246, 0.25);
+  transition: all 0.3s var(--ease-out-expo);
 }
 
 .ant-btn-primary:hover {
   background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%) !important;
-  box-shadow: 0 6px 16px rgba(59, 130, 246, 0.4);
+  box-shadow: 0 8px 24px rgba(59, 130, 246, 0.35);
   transform: translateY(-1px);
 }
 
 .ant-input,
 .ant-input-affix-wrapper {
-  background: rgba(255, 255, 255, 0.05) !important;
-  border: 1px solid rgba(255, 255, 255, 0.15) !important;
-  color: #f8fafc !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  color: #f1f5f9 !important;
   border-radius: 12px !important;
-  transition: all 0.3s ease;
+  transition: all 0.3s var(--ease-out-expo);
 }
 
 .ant-input:focus,
 .ant-input-affix-wrapper:focus,
 .ant-input-affix-wrapper-focused {
-  border-color: #3b82f6 !important;
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2) !important;
+  border-color: rgba(59, 130, 246, 0.5) !important;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12), 0 0 24px rgba(59, 130, 246, 0.08) !important;
 }
 
 .ant-input::placeholder {
-  color: rgba(255, 255, 255, 0.4) !important;
+  color: rgba(255, 255, 255, 0.30) !important;
 }
 
 .ant-modal-content {
-  background: rgba(30, 41, 59, 0.95) !important;
-  backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(15, 23, 42, 0.92) !important;
+  backdrop-filter: blur(32px);
+  -webkit-backdrop-filter: blur(32px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 16px !important;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4);
 }
 
 .ant-modal-header {
   background: transparent !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 16px 16px 0 0 !important;
 }
 
 .ant-modal-footer {
   background: transparent !important;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 0 0 16px 16px !important;
 }
 
 .ant-modal-title {
-  color: #f8fafc !important;
+  color: #f1f5f9 !important;
 }
 
 .ant-modal-close-x {
-  color: rgba(255, 255, 255, 0.6) !important;
-}
-
-.ant-empty-description {
   color: rgba(255, 255, 255, 0.5) !important;
 }
 
+.ant-empty-description {
+  color: rgba(255, 255, 255, 0.4) !important;
+}
+
 .ant-dropdown-menu {
-  background: rgba(30, 41, 59, 0.95) !important;
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(15, 23, 42, 0.92) !important;
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 12px;
   overflow: hidden;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
 }
 
 .ant-dropdown-menu-item {
-  color: #f8fafc !important;
+  color: #f1f5f9 !important;
 }
 
 .ant-dropdown-menu-item:hover {
-  background: rgba(59, 130, 246, 0.2) !important;
+  background: rgba(59, 130, 246, 0.15) !important;
 }
 
 .ant-dropdown-menu-item-danger {
@@ -200,34 +366,38 @@ body {
 }
 
 .ant-tooltip-inner {
-  background: rgba(30, 41, 59, 0.95) !important;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(15, 23, 42, 0.92) !important;
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 8px;
 }
 
 .ant-spin-text {
-  color: #f8fafc !important;
+  color: #f1f5f9 !important;
 }
 
 .ant-spin-dot-item {
   background: #3b82f6 !important;
 }
 
+/* ==============================
+   Markdown / Prose 样式
+   ============================== */
 .prose {
-  color: #f8fafc;
+  color: #f1f5f9;
   max-width: 100%;
 }
 
 .prose pre {
   background: rgba(0, 0, 0, 0.4);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
-  padding: 12px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  padding: 14px 18px;
   overflow-x: auto;
 }
 
 .prose code {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.08);
   padding: 2px 6px;
   border-radius: 4px;
   font-size: 0.875em;
@@ -245,22 +415,25 @@ body {
 
 .prose th,
 .prose td {
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.10);
   padding: 8px 12px;
 }
 
 .prose th {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.03);
   font-weight: 600;
 }
 
 .prose blockquote {
-  border-left: 4px solid #3b82f6;
+  border-left: 4px solid rgba(59, 130, 246, 0.5);
   padding-left: 16px;
-  color: rgba(255, 255, 255, 0.7);
+  color: rgba(255, 255, 255, 0.6);
   font-style: italic;
 }
 
+/* ==============================
+   消息气泡入场
+   ============================== */
 .message-enter {
   opacity: 0;
   transform: translateY(20px);
@@ -269,9 +442,12 @@ body {
 .message-enter-active {
   opacity: 1;
   transform: translateY(0);
-  transition: all 0.3s ease-out;
+  transition: all 0.4s var(--ease-out-expo);
 }
 
+/* ==============================
+   响应式
+   ============================== */
 @media (max-width: 768px) {
   .ant-modal {
     max-width: calc(100vw - 32px) !important;
@@ -280,23 +456,9 @@ body {
   .ant-modal-content {
     border-radius: 12px;
   }
-}
 
-.glass-card {
-  background: rgba(255, 255, 255, 0.03);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
-}
-
-.glass-card-hover:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.15);
-}
-
-.text-gradient {
-  background: linear-gradient(135deg, #60a5fa 0%, #a78bfa 50%, #f472b6 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
+  body::before,
+  body::after {
+    filter: blur(60px);
+  }
 }

@@ -3,12 +3,11 @@ import io
 import os
 import re
 import uuid
-import logging
+from backend.core.logger import get_logger
 import tempfile
 from io import BytesIO
 from pathlib import Path
 from typing import List, Dict, Any, Union, Optional, Tuple
-from docling.backend.pypdfium2_backend import PyPdfiumDocumentBackend
 from backend.rag.processor.header_processor import HeaderProcessor
 from backend.core.settings import settings
 from backend.rag.schema import PdfParserElement
@@ -30,12 +29,13 @@ try:
         PdfPipelineOptions,
         EasyOcrOptions
     )
+    from docling.backend.pypdfium2_backend import PyPdfiumDocumentBackend
 
     DOCLING_AVAILABLE = True
 except ImportError:
     DOCLING_AVAILABLE = False
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class PdfParser:
@@ -158,31 +158,6 @@ class PdfParser:
 
         return merged_elements
 
-    # def _clean_financial_report_noise(self, elements: List[Dict]) -> List[Dict]:
-    #     """财报专用数据清洗"""
-    #     clean_elements = []
-    #     skip_mode = True
-    #
-    #     for el in elements:
-    #         if el['type'] == 'header':
-    #             raw_text = str(el['content']).strip()
-    #             clean_header = re.sub(r'\s+', '', raw_text)
-    #
-    #             if "目录" in clean_header or clean_header.startswith("重要提示"):
-    #                 skip_mode = True
-    #                 continue
-    #
-    #             elif clean_header.startswith(("释义", "第二节", "公司简介", "致股东", "董事长致辞")):
-    #                 skip_mode = False
-    #
-    #             elif clean_header.startswith("第一节") and "目录" not in clean_header:
-    #                 skip_mode = False
-    #
-    #         if not skip_mode:
-    #             clean_elements.append(el)
-    #
-    #     return clean_elements
-
     def _normalize_bbox(self, raw: Any, src: str, h: float) -> Tuple[float, float, float, float]:
         if src == "docling" and hasattr(raw, 'l'):
             x0, x1 = raw.l, raw.r
@@ -208,16 +183,16 @@ class PdfParser:
             from docling.datamodel.pipeline_options import AcceleratorOptions, AcceleratorDevice
 
             pipeline_options = PdfPipelineOptions()
-            pipeline_options.generate_picture_images = True
-            pipeline_options.generate_table_images = True
-            pipeline_options.do_table_structure = True
+            pipeline_options.generate_picture_images = settings.visual_enhance_enabled
+            pipeline_options.generate_table_images = settings.visual_enhance_enabled
 
-            # 关闭 OCR
+            pipeline_options.do_table_structure = False
+
             pipeline_options.do_ocr = False
 
             pipeline_options.accelerator_options = AcceleratorOptions(
-                num_threads=4,
-                device=AcceleratorDevice.AUTO
+                num_threads=8,
+                device=AcceleratorDevice.CUDA
             )
 
             self._docling_converter = DocumentConverter(

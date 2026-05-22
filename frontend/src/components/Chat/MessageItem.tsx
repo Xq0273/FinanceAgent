@@ -1,6 +1,6 @@
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { UserOutlined, RobotOutlined, SyncOutlined } from '@ant-design/icons';
+import { UserOutlined, RobotOutlined } from '@ant-design/icons';
 import type { ChatMessage } from '../../types/api';
 
 interface MessageItemProps {
@@ -38,11 +38,14 @@ export function MessageItem({ message }: MessageItemProps) {
 
       <div
         className={`
-          max-w-[70%] px-5 py-4 rounded-2xl backdrop-blur-sm shadow-lg
+          max-w-[70%] px-5 py-4 rounded-2xl shadow-lg transition-all duration-300
           ${isUser
-            ? 'bg-gradient-to-br from-blue-500/90 to-purple-600/90 text-white rounded-tr-sm'
-            : 'bg-white/10 border border-white/10 text-slate-100 rounded-tl-sm'}
+            ? 'bg-gradient-to-br from-blue-500/90 to-purple-600/90 text-white rounded-tr-sm hover:shadow-xl hover:shadow-blue-500/20'
+            : 'bg-white/[0.06] backdrop-blur-xl border border-white/[0.06] text-slate-100 rounded-tl-sm hover:bg-white/[0.08] hover:shadow-xl hover:shadow-slate-500/10'}
         `}
+        style={isUser ? {} : {
+          boxShadow: '0 1px 0 rgba(255,255,255,0.06) inset, 0 8px 32px rgba(0,0,0,0.25)',
+        }}
       >
         {isUser ? (
           <p className="whitespace-pre-wrap break-words leading-relaxed">{message.content}</p>

@@ -1,10 +1,10 @@
-import logging
+from backend.core.logger import get_logger
 from typing import List, Dict, Any
 from llama_index.core.schema import TextNode
 from llama_index.core.node_parser import SentenceSplitter
 from backend.core.settings import settings
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class LlamaNodeChunker:

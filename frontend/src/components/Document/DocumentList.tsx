@@ -2,7 +2,7 @@ import { Table, Button, Tag, Space, Tooltip, Popconfirm, message } from 'antd';
 import {
   FileTextOutlined,
   DeleteOutlined,
-  DownloadOutlined,
+
   EyeOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
@@ -177,7 +177,7 @@ export function DocumentList() {
           showTotal: (total) => `共 ${total} 个文档`,
         }}
         className="glass-card"
-        onRow={(record) => ({
+        onRow={() => ({
           className: 'hover:bg-white/5 transition-colors cursor-pointer',
         })}
       />

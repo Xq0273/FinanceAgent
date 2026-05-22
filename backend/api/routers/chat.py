@@ -1,90 +1,94 @@
-import asyncio
+from backend.core.logger import get_logger
+import time
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-import logging
-from backend.api.schemas import ChatRequest, ApprovalRequest, ChatResponse
+
 from backend.api.deps import get_chat_service
+from backend.api.schemas import ChatRequest, ApprovalRequest, ChatResponse
 from backend.services.chat_service import ChatService
-logger = logging.getLogger(__name__)
+from backend.core.factory import get_redis
+
+logger = get_logger(__name__)
 
 router = APIRouter(prefix="/chat", tags=["智能对话"])
 
-SESSION_LOCKS = {}
+LOCK_PREFIX = "lock:session:"
+LOCK_TTL = 120
 
 
-def get_session_lock(session_id: str) -> asyncio.Lock:
-    """获取指定会话的独立锁（如果不存在则动态创建）"""
-    if session_id not in SESSION_LOCKS:
-        SESSION_LOCKS[session_id] = asyncio.Lock()
-    return SESSION_LOCKS[session_id]
+async def acquire_session_lock(session_id: str) -> bool:
+    """Redis SET NX 分布式锁"""
+    redis = await get_redis()
+    key = f"{LOCK_PREFIX}{session_id}"
+    ok = await redis.set(key, str(time.time()), nx=True, ex=LOCK_TTL)
+    return bool(ok)
+
+
+async def release_session_lock(session_id: str):
+    try:
+        redis = await get_redis()
+        await redis.delete(f"{LOCK_PREFIX}{session_id}")
+    except Exception:
+        pass
 
 
 @router.post("/stream")
 async def chat_stream_endpoint(
         request: ChatRequest,
-        chat_service: ChatService = Depends(get_chat_service)
+        chat_service: ChatService = Depends(get_chat_service),
 ):
-    """
-    流式对话接口
-    """
     session_id = request.session_id
-    lock = get_session_lock(session_id)
-    if lock.locked():
-        logger.warning(f"🛡️ [Session Lock] 拦截并发请求！会话 {session_id} 正在处理中。")
-        raise HTTPException(
-            status_code=429,
-            detail="当前对话正在大脑飞速运转中，请等待回复完成后再发送新消息哦！"
-        )
 
-    async def locked_stream_generator():
-        async with lock:
-            try:
-                async for chunk in chat_service.stream_chat(
-                        query=request.query,
-                        session_id=request.session_id,
-                        user_id=request.user_id
-                ):
-                    yield chunk
+    if not await acquire_session_lock(session_id):
+        raise HTTPException(status_code=429, detail="该会话正在处理中，请等待完成。")
 
-            except Exception as e:
-                logger.error(f"❌ 流式输出中断: {e}", exc_info=True)
-                yield f"data: 系统遇到了点小问题: {str(e)}\n\n"
+    async def locked_stream():
+        try:
+            async for chunk in chat_service.stream_chat(
+                    query=request.query,
+                    session_id=request.session_id,
+                    user_id=request.user_id,
+            ):
+                yield chunk
+        except Exception as e:
+            logger.error(f"流式输出异常: {e}", exc_info=True)
+            yield f"data: {{\"error\": \"{str(e)}\"}}\n\n"
+        finally:
+            await release_session_lock(session_id)
 
-    return StreamingResponse(
-        locked_stream_generator(),
-        media_type="text/event-stream"
-    )
+    return StreamingResponse(locked_stream(), media_type="text/event-stream")
 
 
 @router.post("/sync", response_model=ChatResponse)
 async def chat_sync_endpoint(
         request: ChatRequest,
-        chat_service: ChatService = Depends(get_chat_service)
+        chat_service: ChatService = Depends(get_chat_service),
 ):
-    """
-    非流式同步对话接口
-    """
-    result = await chat_service.chat(
+    return await chat_service.chat(
         query=request.query,
         session_id=request.session_id,
-        user_id=request.user_id
+        user_id=request.user_id,
     )
-    return result
 
 
 @router.post("/approve")
 async def chat_approve_endpoint(
         request: ApprovalRequest,
-        chat_service: ChatService = Depends(get_chat_service)
+        chat_service: ChatService = Depends(get_chat_service),
 ):
-    """
-    人机协作审批接口 (流式 SSE 输出)
-    """
-    generator = chat_service.approve_workflow(
-        session_id=request.session_id,
-        is_approved=request.is_approved,
-        user_id=request.user_id
-    )
+    async def approve_stream():
+        try:
+            async for chunk in chat_service.approve_workflow(
+                session_id=request.session_id,
+                is_approved=request.is_approved,
+                user_id=request.user_id,
+                feedback=request.feedback,
+            ):
+                yield chunk
+        except Exception as e:
+            logger.error(f"审批流异常: {e}", exc_info=True)
+            yield f"data: {{\"error\": \"审批异常: {type(e).__name__}\"}}\n\n"
+            yield f"data: {{\"done\": True}}\n\n"
 
-    return StreamingResponse(generator, media_type="text/event-stream")
+    return StreamingResponse(approve_stream(), media_type="text/event-stream")

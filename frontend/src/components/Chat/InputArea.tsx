@@ -53,7 +53,7 @@ export function InputArea() {
   const hasMessages = messages.length > 0;
 
   return (
-    <div className="bg-slate-900/80 backdrop-blur-xl border-t border-white/10 p-4">
+    <div className="glass-float p-4 mx-4 mb-4 rounded-2xl">
       <div className="max-w-4xl mx-auto">
         <div className="flex gap-3 items-end">
           <div className="flex-1 relative">
@@ -107,7 +107,7 @@ export function InputArea() {
             {isStreaming && (
               <span className="flex items-center gap-1.5 text-blue-400">
                 <span className="w-2 h-2 bg-blue-400 rounded-full animate-pulse"></span>
-                生成中
+                生成中（该会话已锁定，请等待完成）
               </span>
             )}
           </div>

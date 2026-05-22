@@ -1,17 +1,16 @@
 import os
 import time
-import logging
-from typing import Optional, List
+from backend.core.logger import get_logger
+from typing import Optional
 from backend.core.settings import settings
-
-from .parser.pdf_parser import PdfParser
-from .splitter.pdf_splitter import LlamaNodeChunker
-from .models.embedding_model import get_embedding_model
-from .storage.es_storage import EnterpriseESIngestor, IngestResult
-from .processor.vision_processor import VisionProcessor
+from backend.rag.parser.pdf_parser import PdfParser
+from backend.rag.splitter.pdf_splitter import LlamaNodeChunker
+from backend.rag.models.embedding_model import get_embedding_model
+from backend.rag.store import EnterpriseStore, IngestResult
+from backend.rag.processor.vision_processor import VisionProcessor
 
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class DocumentIngestionPipeline:
@@ -28,12 +27,11 @@ class DocumentIngestionPipeline:
 
         logger.info("流水线基础组件初始化完毕。")
 
-    def _get_ingestor(self) -> EnterpriseESIngestor:
-        """懒加载：按需初始化向量模型和 ES 客户端"""
+    def _get_ingestor(self) -> EnterpriseStore:
         if self.ingestor is None:
-            logger.info("正在按需加载向量模型与 ES 客户端...")
+            logger.info("正在按需加载向量模型与 Milvus 客户端...")
             self.embed_model = get_embedding_model()
-            self.ingestor = EnterpriseESIngestor(embed_model=self.embed_model)
+            self.ingestor = EnterpriseStore(embed_model=self.embed_model)
         return self.ingestor
 
     def _prepare_nodes(self, file_path: str, file_name: str, total_start_time: float) -> Optional[list]:
@@ -84,7 +82,7 @@ class DocumentIngestionPipeline:
 
         try:
             logger.info(f"阶段4: 开始导入向量数据库...")
-            ingestor = self._get_ingestor()  # 触发懒加载
+            ingestor = self._get_ingestor()
             result = ingestor.ingest_nodes(nodes)
 
             total_duration = time.time() - total_start_time
@@ -112,3 +110,17 @@ class DocumentIngestionPipeline:
             logger.info(f"文档测试流完成 | 文件名: {file_name} | 总耗时: {round(total_duration, 2)}s")
 
         return nodes
+
+
+if __name__ == "__main__":
+    """
+    文档处理流水线 - 测试模式启动入口
+    功能：仅执行 解析→视觉增强→文本切分，不入库、不加载向量模型
+    """
+
+    pipeline = DocumentIngestionPipeline()
+
+    TEST_PDF_PATH = r"D:\pyproject\Finance-agent - opencode\backend\data\6f65c8d9_长安汽车：2023年年度报告-pages-1.pdf"
+
+    nodes_result = pipeline.run(TEST_PDF_PATH)
+

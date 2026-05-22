@@ -1,25 +1,11 @@
 import re
-from typing import Optional, Tuple, List
+from typing import Optional
 
 
 class HeaderProcessor:
     @staticmethod
     def is_chinese(text: str) -> bool:
         return bool(re.search(r'[\u4e00-\u9fa5]', text))
-
-    def _extract_numbering_level(self, text: str) -> Optional[int]:
-        if self.is_chinese(text):
-            if re.match(r"^\d+\s+[\u4e00-\u9fa5]{1,10}$", text):
-                return 1
-        match = re.match(r"^(\d+(?:\s*\.\s*\d+)*)(?=\.?\s*[\u4e00-\u9fa5a-z-Z])", text)
-        if not match:
-            return None
-        num_str = match.group(1)
-        parts = [p for p in num_str.split('.') if p]
-        level = len(parts)
-        if level == 1 and self.is_chinese(text):
-            return None
-        return min(level, 4) if level > 0 else None
 
     def process(self, text: str) -> Optional[int]:
         if not text:

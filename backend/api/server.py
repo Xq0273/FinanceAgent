@@ -9,51 +9,44 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from backend.api.deps import init_chat_service
-from backend.core.logger import setup_logger, set_trace_id, get_trace_id
+from backend.api.deps import init_harness
+from backend.core.exceptions import ToolException, ModelLayerException
+from backend.core.logger import setup_logger, set_trace_id, get_trace_id, setup_file_handler
+from backend.core.lifecycle import DegradationLevel
 from backend.api.routers import chat, document
-from backend.core.factory import get_redis, RedisClient
-from backend.core.mcp import aget_cached_mcp_tools, close_mcp_client
 
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
 logger = setup_logger(name="backend")
 
 
-# 定义生命周期管理 (Lifespan)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """生命周期管理器"""
-    logger.info("🔔 服务启动")
-    await get_redis()
-    logger.info("🚀 正在预热外部 MCP 工具库...")
-    tools = await aget_cached_mcp_tools()
-    logger.info(f"✅ MCP 加载完毕，当前挂载 {len(tools)} 个动态工具。")
-    logger.info("⏳ 正在进行系统全局预热 (加载 Embedding/Rerank 大模型、编译计算图)...")
-    await init_chat_service()
-    logger.info("✅ 系统全局预热完成！大模型已就位！")
+    setup_file_handler("logs/finance_rag.log", use_json=False)
+    logger.info("正在初始化 Harness (Redis/LLM/Embedding/Graph)...")
+    await init_harness()
+    logger.info("系统就绪")
 
     yield
 
-    logger.info("🔔 服务关闭")
-    await RedisClient.close()
-    await close_mcp_client()
+    logger.info("服务关闭")
+    from backend.api.deps import get_harness
+    try:
+        h = await get_harness()
+        await h.shutdown()
+    except Exception:
+        pass
 
 
-# 定义应用工厂函数
 def create_app() -> FastAPI:
-    """组装并返回 FastAPI 实例"""
-
-    # 实例化 FastAPI 应用
     app = FastAPI(
         title="Finance Agentic RAG API",
         description="企业级金融多智能体检索增强系统",
-        version="1.0.0",
-        docs_url="/api/docs",  # 自定义 Swagger UI 接口文档路径
+        version="2.0.0",
+        docs_url="/api/docs",
         openapi_url="/api/openapi.json",
-        lifespan=lifespan  # 挂载生命周期
+        lifespan=lifespan,
     )
 
-    # 配置跨域中间件 (CORS)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -64,6 +57,9 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def add_process_time_header(request: Request, call_next):
+        if request.url.path == "/health":
+            return await call_next(request)
+
         trace_id = request.headers.get("X-Trace-Id", str(uuid.uuid4())[:8])
         set_trace_id(trace_id)
 
@@ -72,7 +68,26 @@ def create_app() -> FastAPI:
             f"请求开始 | 方法: {request.method} | 路径: {request.url.path} | 客户端: {request.client.host if request.client else '未知'}"
         )
 
-        response = await call_next(request)
+        # 降级检查
+        try:
+            from backend.api.deps import get_harness
+            h = await get_harness()
+            if h.degradation_level >= DegradationLevel.UNAVAILABLE:
+                logger.warning(f"系统不可用，拒绝请求: {request.url.path}")
+                return JSONResponse(status_code=503, content={
+                    "code": 503, "message": "系统暂时不可用，请稍后重试",
+                    "trace_id": trace_id,
+                })
+        except Exception:
+            pass
+
+        try:
+            response = await asyncio.wait_for(call_next(request), timeout=120)
+        except asyncio.TimeoutError:
+            logger.error(f"全局超时 | 路径: {request.url.path} | 耗时超过120s")
+            return JSONResponse(status_code=504, content={
+                "code": 504, "message": "请求超时，系统繁忙请稍后重试", "trace_id": trace_id,
+            })
 
         process_time = time.time() - start_time
         response.headers["X-Process-Time"] = f"{process_time:.4f}"
@@ -93,21 +108,55 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(Exception)
     async def global_exception_handler(request: Request, exc: Exception):
-        logger.error(
-            f"未处理异常 | 方法: {request.method} | 路径: {request.url.path} | "
-            f"错误类型: {type(exc).__name__} | 错误信息: {str(exc)}",
-            exc_info=True
-        )
+        trace_id = get_trace_id()
+
+        if isinstance(exc, ToolException):
+            logger.error(f"工具异常 | {exc.tool_name} | {exc.error_type}: {exc.detail}")
+            status_code = 500
+            message = f"数据服务异常: {exc.detail[:100]}"
+        elif isinstance(exc, ModelLayerException):
+            logger.error(f"模型异常 | {exc.error_type}: {exc.detail}")
+            status_code = 502
+            message = "AI 模型暂时不可用，请稍后重试"
+        elif isinstance(exc, asyncio.TimeoutError):
+            logger.error(f"超时异常 | 路径: {request.url.path}")
+            status_code = 504
+            message = "请求超时，系统繁忙请稍后重试"
+        else:
+            logger.error(
+                f"未处理异常 | 方法: {request.method} | 路径: {request.url.path} | "
+                f"错误类型: {type(exc).__name__} | 错误信息: {str(exc)}",
+                exc_info=True
+            )
+            status_code = 500
+            message = "服务器内部错误，请联系系统管理员"
+
+        from backend.api.deps import _harness
+        if _harness and _harness.degradation_level >= DegradationLevel.PARTIAL:
+            status_code = 503
+            message = "系统降级运行，部分功能不可用"
+
         return JSONResponse(
-            status_code=500,
-            content={
-                "code": 500,
-                "message": "服务器内部错误，请联系系统管理员",
-                "trace_id": get_trace_id()
-            }
+            status_code=status_code,
+            content={"code": status_code, "message": message, "trace_id": trace_id}
         )
 
-    # 挂载业务路由
+    @app.get("/health")
+    async def health_check():
+        from backend.api.deps import _harness
+        if _harness is None:
+            return {"status": "starting", "uptime_seconds": 0, "degradation_level": 0, "version": "1.0.0"}
+        try:
+            return {
+                "status": "ok" if _harness.degradation_level < DegradationLevel.PARTIAL else "degraded",
+                "uptime_seconds": round(_harness.uptime),
+                "degradation_level": _harness.degradation_level,
+                "version": "1.0.0",
+            }
+        except Exception:
+            logger.error("健康检查失败", exc_info=True)
+            return {"status": "ok", "uptime_seconds": 0, "degradation_level": 0, "version": "1.0.0"}
+
     app.include_router(chat.router, prefix="/api/v1")
     app.include_router(document.router, prefix="/api/v1")
 

@@ -1,52 +1,85 @@
 import { create } from 'zustand';
-import type { Document } from '../types/api';
 import { documentApi } from '../api/document';
+import type { UploadTask } from '../types/document';
 
 interface DocumentState {
-  documents: Document[];
+  uploadTasks: UploadTask[];
   loading: boolean;
   error: string | null;
 
-  fetchDocuments: () => Promise<void>;
-  uploadDocument: (file: File, indexName?: string) => Promise<void>;
-  deleteDocument: (docId: string) => Promise<void>;
+  uploadSingle: (file: File, indexName?: string) => Promise<void>;
+  uploadBatch: (files: File[], indexName?: string) => Promise<UploadTask[]>;
+  updateTaskStatus: (taskId: string, partial: Partial<UploadTask>) => void;
+  removeTask: (taskId: string) => void;
+  clearCompleted: () => void;
+  clearError: () => void;
 }
 
 export const useDocumentStore = create<DocumentState>((set, get) => ({
-  documents: [],
+  uploadTasks: [],
   loading: false,
   error: null,
 
-  fetchDocuments: async () => {
+  uploadSingle: async (file: File, indexName?: string) => {
     set({ loading: true, error: null });
     try {
-      const response = await documentApi.listDocuments();
-      set({ documents: response.documents || [], loading: false });
-    } catch (error) {
-      set({ error: '获取文档列表失败', loading: false });
-      console.error('Failed to fetch documents:', error);
+      const resp = await documentApi.uploadAndIngest(file, indexName || '');
+      const task: UploadTask = {
+        taskId: resp.task_id,
+        fileName: file.name,
+        status: resp.status.toUpperCase() as UploadTask['status'],
+        progress: 0,
+        indexName: indexName,
+        startTime: Date.now(),
+      };
+      set((s) => ({ uploadTasks: [task, ...s.uploadTasks], loading: false }));
+    } catch (e) {
+      set({ error: '上传失败', loading: false });
+      throw e;
     }
   },
 
-  uploadDocument: async (file: File, indexName?: string) => {
+  uploadBatch: async (files: File[], indexName?: string) => {
     set({ loading: true, error: null });
     try {
-      await documentApi.uploadAndIngest(file, indexName || '');
-      await get().fetchDocuments();
-    } catch (error) {
-      set({ error: '上传文档失败', loading: false });
-      throw error;
+      const resp = await documentApi.uploadBatch(files, indexName || '');
+      const tasks: UploadTask[] = resp.task_ids.map((tid, i) => ({
+        taskId: tid,
+        fileName: files[i]?.name || `file_${i}`,
+        status: resp.status.toUpperCase() as UploadTask['status'],
+        progress: 0,
+        indexName: indexName,
+        startTime: Date.now(),
+      }));
+      set((s) => ({ uploadTasks: [...tasks, ...s.uploadTasks], loading: false }));
+      return tasks;
+    } catch (e) {
+      set({ error: '批量上传失败', loading: false });
+      throw e;
     }
   },
 
-  deleteDocument: async (docId: string) => {
-    set({ loading: true, error: null });
-    try {
-      await documentApi.deleteDocument(docId);
-      await get().fetchDocuments();
-    } catch (error) {
-      set({ error: '删除文档失败', loading: false });
-      throw error;
-    }
+  updateTaskStatus: (taskId: string, partial: Partial<UploadTask>) => {
+    set((s) => ({
+      uploadTasks: s.uploadTasks.map((t) =>
+        t.taskId === taskId ? { ...t, ...partial } : t
+      ),
+    }));
   },
+
+  removeTask: (taskId: string) => {
+    set((s) => ({
+      uploadTasks: s.uploadTasks.filter((t) => t.taskId !== taskId),
+    }));
+  },
+
+  clearCompleted: () => {
+    set((s) => ({
+      uploadTasks: s.uploadTasks.filter(
+        (t) => t.status !== 'COMPLETED' && t.status !== 'FAILED'
+      ),
+    }));
+  },
+
+  clearError: () => set({ error: null }),
 }));

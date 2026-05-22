@@ -29,7 +29,7 @@ function App() {
             colorBgContainer: 'rgba(255, 255, 255, 0.05)',
             colorBorder: 'rgba(255, 255, 255, 0.15)',
             colorText: '#f8fafc',
-            colorPlaceholderText: 'rgba(255, 255, 255, 0.4)',
+            colorTextPlaceholder: 'rgba(255, 255, 255, 0.4)',
           },
           Button: {
             colorBgContainer: 'rgba(255, 255, 255, 0.05)',

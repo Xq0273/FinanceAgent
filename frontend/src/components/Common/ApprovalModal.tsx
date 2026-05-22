@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { Modal, Button, Descriptions, Divider, message, Space } from 'antd';
+import { Modal, Button, Descriptions, Divider, message, Space, Input } from 'antd';
 import { CheckOutlined, CloseOutlined, FileTextOutlined, WarningOutlined } from '@ant-design/icons';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useChatStore } from '../../stores/chatStore';
 import { chatApi } from '../../api/chat';
+
+const MAX_REWRITE_ATTEMPTS = 3;
 
 export function ApprovalModal() {
   const {
@@ -18,6 +20,8 @@ export function ApprovalModal() {
 
   const [isApproving, setIsApproving] = useState(false);
   const [isRejecting, setIsRejecting] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const [writerAttempt, setWriterAttempt] = useState(0);
 
   const handleApprove = async () => {
     if (!pendingApprovalSessionId) return;
@@ -29,6 +33,7 @@ export function ApprovalModal() {
         {
           session_id: pendingApprovalSessionId,
           is_approved: true,
+          feedback,
         },
         (chunk) => {
           handleStreamChunk(chunk);
@@ -36,6 +41,7 @@ export function ApprovalModal() {
       );
       message.success('研报已发布');
       hideApproval();
+      setFeedback('');
     } catch (error) {
       console.error('Approval failed:', error);
       message.error('审批失败，请重试');
@@ -48,6 +54,7 @@ export function ApprovalModal() {
   const handleReject = async () => {
     if (!pendingApprovalSessionId) return;
 
+    setWriterAttempt((prev) => prev + 1);
     setIsRejecting(true);
     setStreaming(true);
     try {
@@ -55,13 +62,19 @@ export function ApprovalModal() {
         {
           session_id: pendingApprovalSessionId,
           is_approved: false,
+          feedback,
         },
         (chunk) => {
           handleStreamChunk(chunk);
         }
       );
-      message.info('研报已退回');
+      if (writerAttempt + 1 >= MAX_REWRITE_ATTEMPTS) {
+        message.info('已达到最大重写次数，将自动发布');
+      } else {
+        message.info(`研报已退回，正在重写（${writerAttempt + 1}/${MAX_REWRITE_ATTEMPTS}）`);
+      }
       hideApproval();
+      setFeedback('');
     } finally {
       setIsRejecting(false);
       setStreaming(false);
@@ -135,6 +148,23 @@ export function ApprovalModal() {
             </span>
           </Descriptions.Item>
         </Descriptions>
+
+        <div className="mb-4">
+          <div className="text-sm font-medium text-slate-300 mb-2">反馈意见（可选）</div>
+          <Input.TextArea
+            value={feedback}
+            onChange={(e) => setFeedback(e.target.value)}
+            placeholder={writerAttempt > 0 ? '请说明需要修改的方向...' : '输入对研报的意见...'}
+            rows={2}
+            className="!bg-slate-800/50 !border-white/10 !text-white !text-sm !rounded-xl"
+          />
+        </div>
+
+        {writerAttempt > 0 && (
+          <div className="text-xs text-yellow-400 mb-3">
+            重写次数: {writerAttempt}/{MAX_REWRITE_ATTEMPTS}
+          </div>
+        )}
 
         <Divider orientation="left" className="text-slate-300 font-medium border-slate-700">
           研报内容预览

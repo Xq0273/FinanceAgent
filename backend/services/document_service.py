@@ -1,7 +1,7 @@
 import os
 import uuid
 import asyncio
-import logging
+from backend.core.logger import get_logger
 import time
 from typing import Optional, Dict, Any
 from concurrent.futures import ThreadPoolExecutor
@@ -10,7 +10,7 @@ from backend.rag import DocumentIngestionPipeline
 from backend.rag import IngestResult
 from backend.api.schemas.document import DocumentStatus, DocumentIngestResult
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _ingest_tasks: Dict[str, Dict[str, Any]] = {}
 

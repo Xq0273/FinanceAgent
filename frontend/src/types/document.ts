@@ -1,10 +1,5 @@
 export type DocumentStatus = 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
 
-export interface DocumentIngestRequest {
-  file_path: string;
-  index_name?: string;
-}
-
 export interface DocumentIngestResponse {
   task_id: string;
   file_name: string;

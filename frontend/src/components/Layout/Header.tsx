@@ -7,7 +7,7 @@ export function Header() {
   const isActive = (path: string) => location.pathname.startsWith(path);
 
   return (
-    <header className="h-16 bg-slate-900/80 backdrop-blur-xl border-b border-white/10 flex items-center justify-between px-6">
+    <header className="h-16 flex items-center justify-between px-6" style={{ background: 'rgba(15, 23, 42, 0.7)', backdropFilter: 'blur(16px)', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
       <div className="flex items-center gap-3">
         <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 via-purple-500 to-pink-500 flex items-center justify-center shadow-lg shadow-blue-500/20">
           <span className="text-white font-bold text-lg">F</span>
@@ -26,9 +26,11 @@ export function Header() {
           className={`
             flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200
             ${isActive('/chat')
-              ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
-              : 'text-slate-400 hover:text-white hover:bg-white/5'}
+              ? 'text-blue-400'
+              : 'text-slate-400 hover:text-white hover:bg-white/[0.03]'}
+            transition-all duration-300
           `}
+          style={isActive('/chat') ? { background: 'rgba(59,130,246,0.10)', boxShadow: '0 0 0 1px rgba(59,130,246,0.20) inset' } : {}}
         >
           <MessageOutlined />
           智能对话
@@ -36,11 +38,12 @@ export function Header() {
         <Link
           to="/documents"
           className={`
-            flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200
+            flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all duration-300
             ${isActive('/documents')
-              ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
-              : 'text-slate-400 hover:text-white hover:bg-white/5'}
+              ? 'text-blue-400'
+              : 'text-slate-400 hover:text-white hover:bg-white/[0.03]'}
           `}
+          style={isActive('/documents') ? { background: 'rgba(59,130,246,0.10)', boxShadow: '0 0 0 1px rgba(59,130,246,0.20) inset' } : {}}
         >
           <FolderOutlined />
           文档管理

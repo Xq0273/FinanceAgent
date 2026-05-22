@@ -1,5 +1,5 @@
 import asyncio
-import logging
+from backend.core.logger import get_logger
 import os
 from pathlib import Path
 from typing import Any, Tuple
@@ -7,7 +7,7 @@ from .config import ExtensionsConfig
 from .auth import OAuthTokenManager, build_oauth_interceptor
 from dotenv import load_dotenv
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 load_dotenv()
 
 

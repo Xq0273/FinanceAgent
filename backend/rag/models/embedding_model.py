@@ -1,14 +1,15 @@
 import asyncio
 import os
-import logging
+from backend.core.logger import get_logger
 from typing import Any, List, Dict, Optional
 from llama_index.core.embeddings import BaseEmbedding
 from dotenv import load_dotenv
 from pydantic import PrivateAttr
 from backend.core.settings import settings
+import threading
 
 load_dotenv()
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class QwenVLCustomEmbedding(BaseEmbedding):
@@ -36,8 +37,7 @@ class QwenVLCustomEmbedding(BaseEmbedding):
 
     def _get_text_embedding(self, text: str) -> List[float]:
         import dashscope
-        from dashscope import MultiModalEmbeddingItemText
-        inputs = [MultiModalEmbeddingItemText(text=text, factor=1.0)]
+        inputs = [{"text": text}]
 
         resp = dashscope.MultiModalEmbedding.call(
             model=self._model_name,
@@ -52,9 +52,8 @@ class QwenVLCustomEmbedding(BaseEmbedding):
 
     def _get_text_embedding_batch(self, texts: List[str]) -> List[List[float]]:
         import dashscope
-        from dashscope import MultiModalEmbeddingItemText
 
-        batch_inputs = [[MultiModalEmbeddingItemText(text=t, factor=1.0)] for t in texts]
+        batch_inputs = [[{"text": t}] for t in texts]
 
         resp = dashscope.MultiModalEmbedding.call(
             model=self._model_name,
@@ -82,6 +81,7 @@ class EmbeddingFactory:
 
     # 缓存格式: { "provider_modelName_参数字符串": embedding_instance }
     _embed_models: Dict[str, BaseEmbedding] = {}
+    _lock: threading.Lock = threading.Lock()
 
     @classmethod
     def _create_model(cls, provider: str, target_model: str, **kwargs) -> BaseEmbedding:
@@ -134,7 +134,7 @@ class EmbeddingFactory:
                 if not key:
                     raise ValueError("使用阿里通义 Embedding 必须设置 DASHSCOPE_API_KEY")
 
-                if "vl" in target_model.lower():
+                if "vl" in target_model.lower() or "vision" in target_model.lower():
                     logger.info(f"初始化多模态 Embedding | 模型: {target_model}")
                     return QwenVLCustomEmbedding(
                         model_name=target_model,
@@ -168,8 +168,10 @@ class EmbeddingFactory:
         cache_key = f"{active_provider}_{active_model}_{kwargs_str}" if kwargs_str else f"{active_provider}_{active_model}"
 
         if cache_key not in cls._embed_models:
-            cls._embed_models[cache_key] = cls._create_model(active_provider, active_model, **kwargs)
-            logger.info(f"Embedding 模型已加载入缓存池 | Provider: {active_provider} | Model: {active_model}")
+            with cls._lock:
+                if cache_key not in cls._embed_models:
+                    cls._embed_models[cache_key] = cls._create_model(active_provider, active_model, **kwargs)
+                    logger.info(f"Embedding 模型已加载入缓存池 | Provider: {active_provider} | Model: {active_model}")
 
         return cls._embed_models[cache_key]
 

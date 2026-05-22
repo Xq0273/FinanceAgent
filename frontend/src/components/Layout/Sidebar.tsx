@@ -59,7 +59,7 @@ export function Sidebar() {
   const isChatPage = location.pathname.startsWith('/chat');
 
   return (
-    <aside className="w-64 bg-slate-900/90 backdrop-blur-xl border-r border-white/10 flex flex-col h-full">
+    <aside className="w-64 flex flex-col h-full" style={{ background: 'rgba(11, 17, 32, 0.8)', backdropFilter: 'blur(16px)', borderRight: '1px solid rgba(255,255,255,0.06)', boxShadow: '1px 0 8px rgba(0,0,0,0.2) inset' }}>
       <div className="p-4">
         <Button
           type="primary"
@@ -94,9 +94,10 @@ export function Sidebar() {
                     group flex items-center gap-3 px-3 py-3 rounded-xl cursor-pointer
                     transition-all duration-200
                     ${isActive
-                      ? 'bg-gradient-to-r from-blue-500/20 to-purple-500/20 border border-blue-500/30 shadow-lg shadow-blue-500/10'
-                      : 'hover:bg-white/5 border border-transparent'}
-                  `}
+                      ? 'bg-gradient-to-r from-blue-500/15 to-purple-500/15 border border-blue-500/25 shadow-lg shadow-blue-500/10'
+                      : 'hover:bg-white/[0.03] border border-transparent'}
+                    `}
+                  style={isActive ? { boxShadow: '0 1px 0 rgba(59,130,246,0.15) inset' } : {}}
                 >
                   <div className={`
                     flex-shrink-0 w-10 h-10 rounded-xl flex items-center justify-center
@@ -112,8 +113,9 @@ export function Sidebar() {
                     <div className={`text-sm font-medium truncate ${isActive ? 'text-white' : 'text-slate-300'}`}>
                       {session.session_id.slice(0, 16)}...
                     </div>
-                    <div className="text-xs text-slate-500 mt-0.5">
-                      {formatTime(session.last_active_at)}
+                    <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-2">
+                      <span>{formatTime(session.last_active_at)}</span>
+                      <span className="text-slate-600">{session.message_count} 条消息</span>
                     </div>
                   </div>
 
