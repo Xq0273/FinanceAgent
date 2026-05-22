@@ -20,12 +20,10 @@ class RerankerFactory:
             if provider == "local":
                 from llama_index.postprocessor.flag_embedding_reranker import FlagEmbeddingReranker
 
-                use_fp16 = kwargs.get("use_fp16", False)
-
                 return FlagEmbeddingReranker(
                     model=target_model,
                     top_n=top_n,
-                    use_fp16=use_fp16
+                    use_fp16=True,
                 )
 
             elif provider in ("dashscope", "aliyun"):

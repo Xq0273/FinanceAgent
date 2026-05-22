@@ -45,7 +45,7 @@ _breaker = CircuitBreaker()
 
 
 async def invoke_tool(tool_func, tool_name: str, kwargs: dict,
-                      retries: int = 2, timeout: float = 30.0,
+                      retries: int = 2, timeout: float = 60.0,
                       breaker: Optional[CircuitBreaker] = None) -> ToolResult:
     """统一工具调用入口：重试 + 超时 + 熔断"""
     cb = breaker or _breaker
@@ -85,7 +85,7 @@ async def invoke_tool(tool_func, tool_name: str, kwargs: dict,
 
 async def invoke_tool_or_raise(tool_func, tool_name: str, kwargs: dict,
                                 task_id: str = "unknown", retries: int = 2,
-                                timeout: float = 30.0,
+                                timeout: float = 60.0,
                                 breaker: Optional[CircuitBreaker] = None) -> Any:
     """invoke_tool 的变体：重试耗尽后对不可恢复错误抛出 ToolException"""
     result = await invoke_tool(tool_func, tool_name, kwargs, retries=retries,

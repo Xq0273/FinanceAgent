@@ -22,24 +22,37 @@ except LookupError:
     nltk.download('punkt_tab', quiet=True)
 
 
+import threading
+
 class BM25Manager:
     _instance: "BM25Manager" = None
+    _instance_lock = threading.Lock()
     _bm25 = None
 
     def __init__(self):
         self._bm25 = None
+        self._ready = False
+        self._load_lock = threading.Lock()
 
     @classmethod
     def get_instance(cls) -> "BM25Manager":
         if cls._instance is None:
-            cls._instance = cls()
+            with cls._instance_lock:
+                if cls._instance is None:
+                    cls._instance = cls()
         return cls._instance
 
     @property
     def bm25(self):
-        if self._bm25 is None:
-            self._load()
+        if not self._ready:
+            with self._load_lock:
+                if not self._ready:
+                    self._load()
         return self._bm25
+
+    @property
+    def is_ready(self) -> bool:
+        return self._ready
 
     def fit_and_save(self, corpus: List[str]) -> None:
         from milvus_model.sparse.bm25 import BM25EmbeddingFunction
@@ -53,12 +66,14 @@ class BM25Manager:
     def _load(self) -> None:
         if not os.path.exists(BM25_PARAMS_PATH):
             logger.warning(f"BM25 参数文件不存在，稀疏搜索将返回空")
+            self._ready = True
             return
         from milvus_model.sparse.bm25 import BM25EmbeddingFunction
 
         bm25 = BM25EmbeddingFunction()
         bm25.load(BM25_PARAMS_PATH)
         self._bm25 = bm25
+        self._ready = True
         logger.info(f"BM25 参数加载完成 | 词汇表大小={bm25.dim}")
 
     def encode_documents(self, texts: List[str]) -> List[Dict[int, float]]:

@@ -38,8 +38,8 @@ class OrchestrationGuard:
                 fallback_route="answer_agent",
             )
 
-        if replan_count > 3:
-            logger.warning(f"[Guard] 重规划超限 {replan_count}/3")
+        if replan_count > 8:
+            logger.warning(f"[Guard] 重规划超限 {replan_count}/8")
             return GuardResult(
                 action="force_terminate",
                 reason="重规划次数超限",

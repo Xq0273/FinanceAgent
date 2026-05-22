@@ -18,7 +18,7 @@ FINANCIAL_KEYWORDS = [
 ]
 
 # ── 统一规划 Prompt ──
-UNIFIED_PROMPT = """你是一个金融分析任务规划器。分析用户问题，生成执行计划。
+UNIFIED_PROMPT = """你是一个金融分析任务规划器。分析用户问题，决定是否规划执行。
 
 输出 JSON（严格按此结构，字段名不可改动）：
 {
@@ -35,6 +35,7 @@ UNIFIED_PROMPT = """你是一个金融分析任务规划器。分析用户问题
 }
 
 规则：
+- 如果用户问题是纯闲聊、自我介绍、问候、非金融问题（如"你是谁""介绍一下自己""你好""Hello"等），不需要任何规划和检索，直接返回 plan=[]。
 - confidence: 0.0~1.0，查询清晰时高，模糊时低
 - confidence < 0.7 时需要反问确认
 - agent_type 可选值：retriever(检索数据) | analyst(分析计算) | writer(写报告)
@@ -58,7 +59,10 @@ MONITOR_PROMPT = """你是一个金融分析任务的监控器。检查已完成
 全局步数：{step_count}/{max_steps}
 连续无进展：{no_progress_count}/{max_no_progress}
 
+用户问题：{user_query}
+
 决策规则：
+0a. 用户问题不包含"详细""全面""深度""研报""分析""报告"等词，且已有足够数据（已完成 ≥1 个检索 + ≥1 个分析任务）→ {{next_action: "answer", reasoning: "简单查询已有足够数据，无需追加"}}
 1. 所有任务 done/failed → {{next_action: "answer", reasoning: "全部完成"}}
 2. 有 failed 关键任务（被其他任务依赖）→ 追加替代任务或标记降级
 3. 连续无进展 >= 3 → {{next_action: "answer", reasoning: "无进展上限，降级回答"}}
@@ -148,6 +152,14 @@ async def orchestrator_node(state: Dict[str, Any]) -> Dict[str, Any]:
         plan, confidence = await _analyze_and_plan(query, memory_context)
         logger.info(f"[Orchestrator] 规划完成 | 任务数={len(plan)} 置信度={confidence:.2f}")
 
+        # 规划器返回空 plan → 直接回答（简单查询/非金融问题）
+        if not plan:
+            logger.info(f"[Orchestrator] 无需规划，直接回答")
+            return {
+                "next_action": "answer",
+                "awaiting_user_response": False,
+            }
+
         if confidence < 0.5:
             return {
                 "plan": plan,
@@ -205,6 +217,7 @@ async def orchestrator_node(state: Dict[str, Any]) -> Dict[str, Any]:
             max_steps=20,
             no_progress_count=no_progress_count,
             max_no_progress=3,
+            user_query=state.get("user_query", ""),
         )),
         HumanMessage(content="请分析当前状态并决定下一步"),
     ]

@@ -5,6 +5,7 @@ import re
 from typing import Any, AsyncGenerator, Optional, Union
 
 from langchain_core.messages import BaseMessage
+from langchain_core.runnables import RunnableConfig
 
 from backend.core.exceptions import ModelLayerException
 from backend.core.factory import get_chat_model
@@ -119,6 +120,7 @@ async def safe_llm_stream(
     api_key: Optional[str] = None,
     model_kwargs: Optional[dict] = None,
     max_retries: int = 2,
+    config: Optional[RunnableConfig] = None,
 ) -> str:
     if isinstance(messages, str):
         from langchain_core.messages import HumanMessage
@@ -131,7 +133,8 @@ async def safe_llm_stream(
 
             async def _collect():
                 full: str = ""
-                async for chunk in model.astream(messages):
+                stream_args = (messages, config) if config is not None else (messages,)
+                async for chunk in model.astream(*stream_args):
                     if chunk.content:
                         full += chunk.content
                 return full

@@ -1,12 +1,13 @@
 from backend.core.logger import get_logger
 from langchain_core.messages import SystemMessage, HumanMessage
+from langchain_core.runnables import RunnableConfig
 
 from backend.core.llm_safety import safe_llm_call, safe_llm_stream
 from backend.core.settings import settings
 
 logger = get_logger(__name__)
 
-SIMPLE_QA_PROMPT = """你是一个金融问答助手。根据以下检索数据，直接回答用户问题。
+SIMPLE_QA_PROMPT = """你是一个金融问答助手。根据以下检索数据，详细回答用户问题。
 
 检索数据：
 {materials}
@@ -14,10 +15,11 @@ SIMPLE_QA_PROMPT = """你是一个金融问答助手。根据以下检索数据�
 用户记忆偏好：{preferences}
 
 要求：
+- 基于全部检索数据，给出尽可能详尽、完整的回答
 - 优先使用表格展示关键指标
 - 每个数值引用来源标记 [来源:N]
-- 数据不足时诚实说明，禁止编造
-- 语言简洁专业"""
+- 从数据中提取关键趋势和洞察，结合多个数据点综合分析
+- 数据不足时诚实说明，禁止编造"""
 
 ANALYSIS_PROMPT = """你是一个金融分析助手。根据以下分析结果和原始数据，生成分析型回答。
 
@@ -67,7 +69,7 @@ DEGRADED_PROMPT = """你是一个金融助手。当前系统无法完成完整�
 ULTIMATE_FALLBACK = "抱歉，我暂时无法回答您的问题。请稍后重试或输入更具体的问题，例如'贵州茅台2024年营收是多少？'"
 
 
-async def answer_agent_node(state: dict) -> dict:
+async def answer_agent_node(state: dict, config: RunnableConfig = None) -> dict:
     mode = _detect_mode(state)
     logger.info(f"[AnswerAgent] 模式={mode}")
 
@@ -84,7 +86,7 @@ async def answer_agent_node(state: dict) -> dict:
     report_draft = state.get("report_draft", "")
 
     prompt = _select_prompt(mode)
-    content = await _safe_generate(prompt, state, materials, mode, report_draft)
+    content = await _safe_generate(prompt, state, materials, mode, report_draft, config)
 
     content = _finalize_content(content)
 
@@ -140,7 +142,6 @@ def _gather_materials(state: dict) -> str:
 
 def _format_analysis(analysis_data: dict) -> str:
     lines = []
-    total_len = 0
     for company, years in analysis_data.items():
         for year_str, data in years.items():
             if not isinstance(data, dict):
@@ -150,22 +151,15 @@ def _format_analysis(analysis_data: dict) -> str:
             line = f"【{company} {year_str}】"
             if metrics:
                 items = [f"{k}={v}" for k, v in metrics.items() if v is not None]
-                line += "\n指标: " + " | ".join(items[:8])
+                line += "\n指标: " + " | ".join(items)
             if analysis_text:
-                line += "\n分析: " + analysis_text[:600]
+                line += "\n分析: " + analysis_text
             lines.append(line)
-            total_len = sum(len(l) for l in lines)
-            if total_len > 3000:
-                lines.append("（分析数据较长，已截断）")
-                break
-        if total_len > 3000:
-            break
     return "\n\n".join(lines) if lines else "（无分析数据）"
 
 
 def _format_research(research_data: dict) -> str:
     lines = []
-    total_len = 0
     for company, years in research_data.items():
         for year_str, data in years.items():
             metrics = data.get("metrics", {})
@@ -175,19 +169,13 @@ def _format_research(research_data: dict) -> str:
             line = f"【{company} {year_str}】"
             if metrics:
                 items = [f"{k}={v}" for k, v in metrics.items() if v is not None]
-                line += "\n指标: " + " | ".join(items[:8])
+                line += "\n指标: " + " | ".join(items)
             if chunks:
-                for i, c in enumerate(chunks[:3]):
-                    line += f"\n[来源:{c.get('source','?')}] {c.get('text','')[:200]}"
+                for i, c in enumerate(chunks):
+                    line += f"\n[来源:{c.get('source','?')}] {c.get('text','')}"
             elif sources:
-                line += f"\n来源: {', '.join(sources[:2])}"
+                line += f"\n来源: {', '.join(sources)}"
             lines.append(line)
-            total_len = sum(len(l) for l in lines)
-            if total_len > 4000:
-                lines.append("（检索数据较长，已截断）")
-                break
-        if total_len > 4000:
-            break
     return "\n\n".join(lines) if lines else "（无检索数据）"
 
 
@@ -197,14 +185,14 @@ def _format_plan_summary(state: dict) -> str:
         if t.get("status") == "done":
             tid = t.get("task_id", "?")
             agent = t.get("agent_type", "?")
-            summary = t.get("summary", "")[:200]
+            summary = t.get("summary", "")
             interp = t.get("analysis_text", "")
             parts.append(f"[{tid}][{agent}] {summary}")
             if interp:
-                parts.append(f"解读: {interp[:300]}")
+                parts.append(f"解读: {interp}")
     ctx = state.get("memory_context", "")
     if ctx:
-        parts.append(f"[用户偏好] {ctx[:200]}")
+        parts.append(f"[用户偏好] {ctx}")
     return "\n".join(parts) if parts else "（无可用素材）"
 
 
@@ -248,7 +236,7 @@ def _report_status_parts(state: dict, report_draft: str) -> dict:
     }
 
 
-async def _safe_generate(prompt: str, state: dict, materials: str, mode: str, report_draft: str) -> str:
+async def _safe_generate(prompt: str, state: dict, materials: str, mode: str, report_draft: str, config: RunnableConfig = None) -> str:
     query = state.get("user_query", "")
     preferences = state.get("memory_context", "")
     ctx = state.get("clarify_message", "") or "{}"
@@ -292,6 +280,7 @@ async def _safe_generate(prompt: str, state: dict, materials: str, mode: str, re
             api_key=settings.answer_api_key,
             model_kwargs={"temperature": 0.3},
             max_retries=2,
+            config=config,
         )
         return resp_text.strip()
     except Exception as e:

@@ -183,12 +183,10 @@ class EnterpriseHybridRetriever:
                 logger.error(f"稀疏搜索失败: {type(e).__name__}: {e}")
                 return []
 
-        def _search_both():
-            dense = _search_dense()
-            sparse = _search_sparse()
-            return dense, sparse
-
-        dense_hits, sparse_hits = await asyncio.to_thread(_search_both)
+        dense_hits, sparse_hits = await asyncio.gather(
+            asyncio.to_thread(_search_dense),
+            asyncio.to_thread(_search_sparse),
+        )
 
         logger.info(f"两路召回完毕 | 向量命中: {len(dense_hits)} | 关键词命中: {len(sparse_hits)}")
 

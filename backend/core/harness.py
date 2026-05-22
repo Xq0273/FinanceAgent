@@ -13,6 +13,7 @@ from backend.core.settings import settings
 from backend.graph.workflow import build as build_workflow
 from backend.memory.manager import MemoryManager
 from backend.rag.models.embedding_model import get_embedding_model
+from backend.rag.retriever.bm25_manager import BM25Manager
 
 logger = get_logger(__name__)
 
@@ -72,6 +73,15 @@ class Harness:
             from backend.rag.reranker.reranker import get_reranker
             _ = await get_reranker()
             initialized.append("reranker")
+
+            logger.info("[5b/8] 预热 BM25 检索器...")
+            BM25Manager.get_instance().bm25
+            initialized.append("bm25")
+
+            logger.info("[5c/8] 预热混合检索器...")
+            from backend.rag.retriever.retriever import get_retriever
+            _ = await get_retriever()
+            initialized.append("retriever")
 
             logger.info("[6/8] 编译图工作流...")
             checkpointer = AsyncRedisSaver(redis_url=settings.redis_url)

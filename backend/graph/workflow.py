@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 from backend.core.logger import get_logger
 from functools import wraps
 from langgraph.checkpoint.redis.aio import AsyncRedisSaver
@@ -19,9 +20,14 @@ logger = get_logger(__name__)
 
 def node_error_boundary(node_name: str):
     def decorator(func):
+        sig = inspect.signature(func)
+        accepts_config = "config" in sig.parameters
+
         @wraps(func)
-        async def wrapper(state: AgentState) -> dict:
+        async def wrapper(state: AgentState, config: dict = None, **kwargs) -> dict:
             try:
+                if accepts_config:
+                    return await func(state, config=config)
                 return await func(state)
             except asyncio.TimeoutError:
                 logger.error(f"[{node_name}] 执行超时")

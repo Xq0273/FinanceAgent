@@ -4,7 +4,8 @@ from backend.core.logger import get_logger
 import time
 from typing import AsyncGenerator, Optional
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.errors import GraphRecursionError
 from langgraph.graph.state import CompiledStateGraph
 
 from backend.core.harness import WorkflowContext
@@ -13,8 +14,11 @@ from backend.memory.manager import MemoryManager
 from backend.memory.short_term import ShortTermMemoryManager
 from backend.services import SemanticCacheService
 from backend.graph.nodes.orchestrator import has_financial_terms
+from backend.graph.nodes.answer_agent import DEGRADED_PROMPT, _gather_materials
 from backend.graph.state import AgentState
 from backend.core.exceptions import ToolException, ModelLayerException
+from backend.core.llm_safety import safe_llm_call
+from backend.core.settings import settings
 
 logger = get_logger(__name__)
 
@@ -240,6 +244,41 @@ class ChatService:
             # 计算并记录本次会话耗时
             elapsed = round((time.time() - start) * 1000, 2)
             logger.info(f"流式完成 | 会话:{session_id} | 耗时:{elapsed}ms")
+
+        except GraphRecursionError as e:
+            logger.warning(f"[StreamChat] 递归深度超限，降级回答 | 会话:{session_id} | {e}")
+            state = await self._get_state(session_id)
+            if state and (state.get("research_data") or state.get("analysis_data")):
+                materials = _gather_materials(state)
+                query = state.get("user_query", query)
+                preferences = state.get("memory_context", "")
+                try:
+                    resp = await safe_llm_call(
+                        messages=[
+                            SystemMessage(content=DEGRADED_PROMPT.format(materials=materials, preferences=preferences or "无")),
+                            HumanMessage(content=query),
+                        ],
+                        model_name=settings.answer_model_name,
+                        base_url=settings.answer_base_url,
+                        api_key=settings.answer_api_key,
+                        model_kwargs={"temperature": 0.3},
+                        max_retries=1,
+                    )
+                    text = resp.content.strip()
+                    for i in range(0, len(text), 15):
+                        yield f"data: {json.dumps({'content': text[i:i + 15]})}\n\n"
+                        await asyncio.sleep(0.005)
+                except Exception:
+                    fallback = "抱歉，系统在处理您的请求时遇到了深度限制。以下为已有数据概要。\n\n" + materials[:500]
+                    for i in range(0, len(fallback), 15):
+                        yield f"data: {json.dumps({'content': fallback[i:i + 15]})}\n\n"
+                        await asyncio.sleep(0.005)
+            else:
+                fallback = "抱歉，系统在处理您的请求时遇到了深度限制，且无可用数据。请简化问题后重试。"
+                for i in range(0, len(fallback), 15):
+                    yield f"data: {json.dumps({'content': fallback[i:i + 15]})}\n\n"
+                    await asyncio.sleep(0.005)
+            yield f"data: {json.dumps({'done': True})}\n\n"
 
         except Exception as e:
             err_type = type(e).__name__

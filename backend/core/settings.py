@@ -55,9 +55,10 @@ class Settings(BaseSettings):
 
     # 重排配置
     rerank_top_n: Annotated[int, Field(default=3, description="重排召回数量")]
-    rerank_threshold: Annotated[float, Field(default=0.3, description="截断阈值")]
+    rerank_threshold: Annotated[float, Field(default=0.1, description="截断阈值")]
     rerank_model_name: Annotated[str, Field(default="BAAI/bge-reranker-base", description="Rerank模型名称")]  # BAAI/bge-reranker-base
     rerank_provider: Annotated[str, Field(default="local", description="Rerank模型提供商: local/zhipu/dashscope")]
+    rerank_device: Annotated[str, Field(default="auto", description="Rerank设备: cuda/cpu/auto（仅控制use_fp16)")]
 
     # 生成配置
     llm_model_name: Annotated[str, Field(default="qwen3.5-flash-2026-02-23", description="生成模型名称")]
