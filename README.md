@@ -1,3 +1,5 @@
+
+
 # <p align="center">🏦 Finance Agent</p>
 
 <p align="center">
@@ -280,6 +282,8 @@ npm run dev
 ---
 
 ## 🔌 API 接口
+
+> 以下接口均以 `/api/v1` 为前缀。
 
 ### 对话
 
